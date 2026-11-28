@@ -12,6 +12,7 @@ suffixes below.
 """
 
 import logging
+from typing import Literal
 
 import httpx
 from pydantic import BaseModel, Field
@@ -23,14 +24,18 @@ from ogoh.llm.base import (
     ResearchInput,
     ResearchResult,
     Verdict,
+    WatchInput,
+    WatchVerdict,
 )
 from ogoh.llm.prompts import (
     PAIR_SYSTEM_INSTRUCTION,
     RESEARCH_SYSTEM_INSTRUCTION,
     SYSTEM_INSTRUCTION,
+    WATCH_SYSTEM_INSTRUCTION,
     build_classify_prompt,
     build_pair_prompt,
     build_research_prompt,
+    build_watch_prompt,
 )
 
 log = logging.getLogger(__name__)
@@ -46,6 +51,10 @@ _ENVELOPE_CLASSIFY = (
 _ENVELOPE_PAIRS = (
     '\n\nReturn one JSON object, no prose around it, of the form: '
     '{"verdicts": [{"index": <int>, "same_event": <bool>, "reason": <str>}]}'
+)
+_ENVELOPE_WATCH = (
+    '\n\nReturn one JSON object, no prose around it, of the form: '
+    '{"verdicts": [{"index": <int>, "verdict": "yes"|"maybe"|"no", "reason": <str>}]}'
 )
 _ENVELOPE_RESEARCH = (
     '\n\nReturn one JSON object, no prose around it, of the form: '
@@ -76,22 +85,36 @@ class _PairBatch(BaseModel):
     verdicts: list[_PairVerdict]
 
 
+class _WatchVerdict(BaseModel):
+    index: int
+    verdict: Literal["yes", "maybe", "no"]
+    reason: str = ""
+
+
+class _WatchBatch(BaseModel):
+    verdicts: list[_WatchVerdict]
+
+
 class _Research(BaseModel):
     body: str
     body_uz: str = ""
 
 
 class GroqProvider:
-    def __init__(self, api_key: str, model: str, client: httpx.Client | None = None) -> None:
+    def __init__(
+        self, api_key: str, model: str, client: httpx.Client | None = None, endpoint: str = _ENDPOINT
+    ) -> None:
+        # Any OpenAI-compatible chat-completions endpoint (OpenRouter, DeepSeek, ...), Groq by default.
         self.model = model
         self._api_key = api_key
+        self._endpoint = endpoint
         # An injectable client is what makes this testable without a network: a
         # test hands in an httpx.Client wired to a MockTransport.
         self._client = client or httpx.Client(timeout=_TIMEOUT)
 
     def _complete(self, system: str, prompt: str, temperature: float) -> str:
         response = self._client.post(
-            _ENDPOINT,
+            self._endpoint,
             headers={"Authorization": f"Bearer {self._api_key}"},
             json={
                 "model": self.model,
@@ -143,3 +166,12 @@ class GroqProvider:
         )
         result = _Research.model_validate_json(raw)
         return ResearchResult(body=result.body.strip(), body_uz=result.body_uz.strip())
+
+    def judge_watch(self, prompt: str, items: list[WatchInput]) -> list[WatchVerdict]:
+        if not items:
+            return []
+        raw = self._complete(
+            WATCH_SYSTEM_INSTRUCTION, build_watch_prompt(prompt, items) + _ENVELOPE_WATCH, 0.0
+        )
+        batch = _WatchBatch.model_validate_json(raw)
+        return [WatchVerdict(v.index, v.verdict, v.reason.strip()) for v in batch.verdicts]

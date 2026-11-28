@@ -39,8 +39,10 @@ from ogoh.db.session import session_scope
 from ogoh.pipeline.digest import as_utc
 from ogoh.sources.registry import FETCHERS
 from ogoh.taxonomy import TAG_KEYS, TAGS
+from ogoh.bot.keyboards import key_digest
+from ogoh.watches import ai
 from ogoh.watches.model import VERDICT, fprice, short, to_toml
-from ogoh.watches.runner import delete_watch, history, save_watch, watch_rows
+from ogoh.watches.runner import delete_watch, history, save_watch, vote, watch_rows
 from ogoh.worker import run_pipeline
 
 log = logging.getLogger(__name__)
@@ -486,7 +488,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         flash = f"<p class='flash'>{escape(msg)}</p>" if msg else ""
         body = (
             f"<h1>Watch'lar</h1>{flash}"
-            "<p><a href='/watches/new'>+ Yangi watch</a> · <a href='/watches/history'>Tarix</a></p>"
+            "<p><a href='/watches/new'>+ Yangi watch</a> · <a href='/watches/history'>Tarix</a>"
+            " · <a href='/watches/test'>Modellarni solishtirish</a></p>"
             + html.table(
                 ["", "Nomi", "Manba", "Oraliq", "Oxirgi tekshiruv", "24s", "Jami", "Xato", "Amal"],
                 table_rows,
@@ -504,7 +507,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         with session_scope() as session:
             rows, total = history(session, watch, v, q, _HISTORY_PAGE, o)
             names = dict(session.execute(select(Watch.id, Watch.name).order_by(Watch.name)).all())
-            cards = "".join(_watch_card(r, names.get(r.watch_id, "?")) for r in rows)
+            back = "/watches/history?" + urlencode({"watch": watch, "v": v, "q": q, "o": o})
+            cards = "".join(_watch_card(r, names.get(r.watch_id, "?"), back) for r in rows)
 
         filters = (
             "<form method='get' action='/watches/history' class='row'>"
@@ -530,6 +534,46 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if guard := _guarded(request):
             return guard
         return HTMLResponse(html.page("Yangi watch", _watch_form(0, "Yangi watch", _WATCH_TEMPLATE), active="/watches"))
+
+    @app.post("/watches/vote")
+    async def watches_vote(
+        request: Request, watch_id: int = Form(...), key: str = Form(...), value: int = Form(...),
+        back: str = Form("/watches/history"),
+    ) -> RedirectResponse:
+        if guard := _guarded(request):
+            return guard
+        with session_scope() as session:
+            vote(session, watch_id, key_digest(key), 1 if value > 0 else -1)
+        # Only back into the history page: a form field must not become an open redirect.
+        return RedirectResponse(back if back.startswith("/watches/history") else "/watches/history", status_code=303)
+
+    @app.get("/watches/test", response_class=HTMLResponse)
+    async def watches_test(request: Request, watch: int = 0, models: str = "") -> HTMLResponse:
+        if guard := _guarded(request):
+            return guard
+        with session_scope() as session:
+            names = dict(session.execute(select(Watch.id, Watch.name).order_by(Watch.name)).all())
+            w = session.get(Watch, watch) if watch else None
+            cfg = w.config if w else {}
+            rows = ai.sample(session, w.id) if w else []
+        chosen = models.split() or (cfg.get("ai") or {}).get("models") or ai.default_models()
+        form = (
+            "<form method='get' action='/watches/test' class='row'>"
+            + _select("watch", [(0, "— watch —")] + list(names.items()), watch)
+            + f"<input name='models' value='{escape(' '.join(chosen))}' size='60' "
+            "placeholder='gemini/gemini-3.1-flash-lite groq/llama-3.3-70b-versatile'>"
+            "<button>Solishtir</button></form>"
+            "<p class='muted'>Oxirgi 10 ta element har bir model bilan alohida baholanadi (zanjirsiz).</p>"
+        )
+        result = ""
+        if w is not None:
+            if not (cfg.get("ai") and rows):
+                result = "<p class='flash'>Bu watch'da ai.prompt yoki element yo'q.</p>"
+            else:
+                outcome = await run_in_threadpool(ai.compare, cfg["ai"]["prompt"], rows, chosen)
+                result = _compare_table(rows, outcome)
+        body = f"<p><a href='/watches'>← ro'yxat</a></p><h1>Modellarni solishtirish</h1>{form}{result}"
+        return HTMLResponse(html.page("Modellarni solishtirish", body, active="/watches"))
 
     @app.post("/watches/save", response_class=HTMLResponse)
     async def watches_save(request: Request, watch_id: int = Form(0), toml: str = Form("")):
@@ -791,6 +835,10 @@ every = "20m"
 # exclude_any = ["ремонт", "запчаст"]
 # price_max = 700
 # currency = "USD"
+# ai.prompt = '''
+# M1 yoki M2, 16 GB, ekrani butun. Ta'mirlangan bo'lsa, mos emas.
+# '''
+# ai.models = ["gemini/gemini-3.1-flash-lite", "groq/llama-3.3-70b-versatile"]
 """
 
 _WATCH_EXAMPLE_RSS = """name = "hn-claude"
@@ -812,6 +860,9 @@ _WATCH_KEYS = (
     ("price_min, price_max", "narx chegarasi"),
     ("currency", "narx chegarasi valyutasi: USD yoki UZS"),
     ("icon", 'xabardagi belgi, masalan "🏠"'),
+    ("ai.prompt", "nima qidirilayotgani oddiy tilda; qoidadan o'tganlarni AI ✅/❓/❌ qiladi"),
+    ("ai.models", "modellar zanjiri: gemini/, groq/, openrouter/, deepseek/, mistral/ + model nomi; "
+                  "berilmasa Gemini → Groq"),
 )
 
 
@@ -864,7 +915,38 @@ def _watch_form(watch_id: int, title: str, text: str, err: str = "") -> str:
     )
 
 
-def _watch_card(r: WatchItem, watch_name: str) -> str:
+def _vote_form(r: WatchItem, back: str) -> str:
+    buttons = "".join(
+        f"<button name='value' value='{v}' class='{'' if r.vote == v else 'ghost'}'>{icon}</button>"
+        for v, icon in ((1, "👍"), (-1, "👎"))
+    )
+    return (
+        "<form method='post' action='/watches/vote' class='inline'>"
+        f"<input type='hidden' name='watch_id' value='{r.watch_id}'>"
+        f"<input type='hidden' name='key' value='{escape(r.key)}'>"
+        f"<input type='hidden' name='back' value='{escape(back)}'>{buttons}</form>"
+    )
+
+
+def _compare_table(rows, outcome) -> str:
+    head = "".join(
+        f"<th>{escape(name)}<br><span class='muted'>{secs:.1f}s</span></th>" for name, _, secs in outcome
+    )
+    body = ""
+    for i, r in enumerate(rows):
+        cells = ""
+        for _, res, _ in outcome:
+            if isinstance(res, str):
+                cells += f"<td class='muted'>✗ {escape(short(res, 80))}</td>"
+            elif (v := res.get(i)) is None:
+                cells += "<td class='muted'>—</td>"
+            else:
+                cells += f"<td>{VERDICT.get(v.verdict, '')} {escape(v.reason)}</td>"
+        body += f"<tr><td>{escape(short(r.title, 80))}</td>{cells}</tr>"
+    return f"<table><tr><th>Element</th>{head}</tr>{body}</table>"
+
+
+def _watch_card(r: WatchItem, watch_name: str, back: str = "/watches/history") -> str:
     """Element text and image links come from a third-party site: all escaped, links http(s) only."""
     url = escape(_safe_url(r.url))
     pics = "".join(
@@ -874,10 +956,11 @@ def _watch_card(r: WatchItem, watch_name: str) -> str:
     )
     reason = f"<div>💬 {escape(r.reason)}</div>" if r.reason else ""
     sent = " · 📨 yuborilgan" if r.notified_at else ""
+    model = f" · 🤖 {escape(r.model)}" if r.model else ""
     return (
         f"<div class='card wi'><div class='pics'>{pics}</div><div>"
         f"<div>{VERDICT.get(r.verdict, '')} <a href='{url}' target='_blank' rel='noreferrer'>"
         f"<b>{escape(r.title or '')}</b></a> {escape(fprice(r.price, r.currency))}</div>"
-        f"<div class='muted'>{escape(watch_name)} · {_fmt(r.first_seen)}{sent}</div>"
-        f"<div>{escape(short(r.text, 300))}</div>{reason}</div></div>"
+        f"<div class='muted'>{escape(watch_name)} · {_fmt(r.first_seen)}{sent}{model}</div>"
+        f"<div>{escape(short(r.text, 300))}</div>{reason}<div>{_vote_form(r, back)}</div></div></div>"
     )

@@ -14,10 +14,11 @@ from aiogram.types import InputMediaPhoto, ReplyParameters
 from sqlalchemy import delete, func, or_, select, update
 from sqlalchemy.orm import Session
 
-from ogoh.bot.keyboards import watch_item_keyboard
+from ogoh.bot.keyboards import key_digest, watch_item_keyboard
 from ogoh.config import get_settings
 from ogoh.db.models import Watch, WatchItem
 from ogoh.db.session import session_scope
+from ogoh.watches import ai
 from ogoh.watches.model import VERDICT, RawWatchItem, every_s, fprice, short, validate
 from ogoh.watches.rules import check_rules
 from ogoh.watches.sources import SOURCES
@@ -50,13 +51,31 @@ def save_watch(session: Session, cfg: dict, watch: Watch | None = None) -> Watch
             session.execute(
                 update(WatchItem)
                 .where(WatchItem.watch_id == watch.id, WatchItem.notified_at.is_(None),
-                       WatchItem.verdict.in_(NOTIFY))
+                       WatchItem.verdict.in_((*NOTIFY, "pending")))
                 .values(verdict="baseline", reason="qidiruv o'zgardi")
+            )
+        elif "ai" not in cfg:
+            # AI turned off: what was waiting for it passed the rules, so it goes out.
+            session.execute(
+                update(WatchItem)
+                .where(WatchItem.watch_id == watch.id, WatchItem.verdict == "pending")
+                .values(verdict="yes")
             )
         watch.name, watch.config = cfg["name"], cfg
     watch.next_run_at = now
     session.flush()
     return watch
+
+
+def vote(session: Session, watch_id: int, key_hash: str, value: int) -> WatchItem | None:
+    """👍/👎 from a button. The button carries a hash, since an RSS key (a URL) won't fit in 64 bytes."""
+    # ponytail: scans the watch's keys, fine for thousands; add a hash column if it ever isn't
+    keys = session.scalars(select(WatchItem.key).where(WatchItem.watch_id == watch_id))
+    key = next((k for k in keys if key_digest(k) == key_hash), None)
+    item = session.get(WatchItem, (watch_id, key)) if key else None
+    if item is not None:
+        item.vote = value
+    return item
 
 
 def delete_watch(session: Session, watch: Watch) -> None:
@@ -99,6 +118,7 @@ def process(session: Session, watch: Watch, items: list[RawWatchItem], now: date
     """Stores what is new and returns how many. The first run is the baseline: stored, never sent."""
     known = set(session.scalars(select(WatchItem.key).where(WatchItem.watch_id == watch.id)))
     baseline = not watch.baseline_done
+    pass_verdict = "pending" if watch.config.get("ai") else "yes"
     seen, new = [], 0
     for it in items:
         if it.key in known:
@@ -110,7 +130,7 @@ def process(session: Session, watch: Watch, items: list[RawWatchItem], now: date
             watch_id=watch.id, key=it.key, title=it.title, text=it.text or None, url=it.url or None,
             price=it.price, currency=it.currency, images=it.images, state=it.state or None,
             first_seen=now, last_seen=now, reason=reason or None,
-            verdict="baseline" if baseline else ("rule" if reason else "yes"),
+            verdict="baseline" if baseline else ("rule" if reason else pass_verdict),
         ))
         new += 1
     if seen:
@@ -193,7 +213,60 @@ async def run_watch(bot: Bot | None, watch_id: int) -> None:
     elif was_alerted:
         await alert(bot, f"✅ {name}: manba tiklandi ({fails} marta xato bo'lgan edi)")
 
+    await judge_pending(watch_id)
     await send_pending(bot, watch_id)
+
+
+_AI_BATCHES_PER_RUN = 5
+
+
+async def judge_pending(watch_id: int) -> None:
+    """Rule-passed elements through the watch's AI chain, a batch at a time (WATCH_PLAN.md §8).
+
+    A failed batch waits for the next check; after MAX_TRIES it is sent as ❓ without AI, so a match is never lost.
+    """
+    for _ in range(_AI_BATCHES_PER_RUN):
+        with session_scope() as session:
+            watch = session.get(Watch, watch_id)
+            if watch is None or not (cfg := watch.config.get("ai")):
+                return
+            rows = list(session.scalars(
+                select(WatchItem)
+                .where(WatchItem.watch_id == watch_id, WatchItem.verdict == "pending")
+                .order_by(WatchItem.first_seen, WatchItem.key)
+                .limit(ai.BATCH)
+            ))
+            if not rows:
+                return
+            if ai.calls_today(session) >= get_settings().watch_ai_daily_limit:
+                log.warning("watch %s: daily AI limit reached, %d+ waiting", watch.name, len(rows))
+                return
+
+        llm, verdicts, error = None, {}, ""
+        try:
+            llm = ai.chain(cfg.get("models"))
+            verdicts = await asyncio.to_thread(ai.judge, llm, cfg["prompt"], rows)
+        except Exception as exc:
+            error = f"{type(exc).__name__}: {exc}"[:200]
+            log.warning("watch %d: AI failed (%s)", watch_id, error)
+
+        with session_scope() as session:
+            if llm is not None:
+                ai.count_call(session, llm.model, ok=not error)
+            for i, r in enumerate(rows):
+                item = session.get(WatchItem, (watch_id, r.key))
+                if item is None or item.verdict != "pending":
+                    continue
+                if v := verdicts.get(i):
+                    item.verdict, item.reason, item.model = v.verdict, v.reason or None, llm.model
+                    item.prompt_hash = ai.prompt_hash(cfg["prompt"])
+                    continue
+                item.ai_tries += 1
+                if item.ai_tries >= ai.MAX_TRIES:
+                    item.verdict = "maybe"
+                    item.reason = f"⚠️ AI javob bermadi: {error or 'javobda yo‘q'}"
+        if error:
+            return
 
 
 # --- Telegram ------------------------------------------------------------------
@@ -219,7 +292,7 @@ async def send_item(bot: Bot, chat_id: int, watch: Watch, r: WatchItem) -> None:
     msg = await bot.send_message(
         chat_id,
         item_text(watch, r),
-        reply_markup=watch_item_keyboard(watch.id),
+        reply_markup=watch_item_keyboard(watch.id, r.key),
         link_preview_options={"is_disabled": True},
     )
     images = (r.images or [])[:10]

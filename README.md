@@ -119,6 +119,7 @@ o'zgargan ustunni tegmay qoldiradi — ya'ni sxema va model jimgina ayrilib keta
 | `/admin` | admin panelga bir martalik kod (faqat admin) |
 | `/watches` | watch'lar: holat, ⏸ ▶️ 🔍 📜 tugmalari (faqat admin) |
 | `/history <watch>` | watch topganlari va rad etilganlari, sababi bilan (faqat admin) |
+| `/wtest <watch> [model ...]` | oxirgi elementlarni bir nechta model bilan solishtirish (faqat admin) |
 
 Har bir yangilik ostida 👍/👎 tugmalari. Mavzu tanlanmasa — hammasi yuboriladi.
 `instant` rejim faqat 8/10 va undan yuqori bahoni yuboradi (model chiqishi, limit
@@ -158,13 +159,13 @@ sessiya. Bot va pipeline bilan bir xil DB ga yozadi.
 | `/items` | yangiliklar, bittasini qayta baholash |
 | `/agent` | agent transkriptlari va foydalanish |
 | `/users` | foydalanuvchi sozlamalarini ko'rish/tahrir |
-| `/watches` | watch qo'shish/tahrir (TOML), ⏸ ▶️ 🔍, tarix |
+| `/watches` | watch qo'shish/tahrir (TOML), ⏸ ▶️ 🔍, tarix (👍/👎), modellarni solishtirish |
 
 ## Watch'lar
 
-Admin istalgan manbani kuzatadi: OLX e'lonlari yoki RSS. Qoidaga mos yangi element
-chiqsa, botga alohida xabar keladi. Faqat `ADMIN_TELEGRAM_ID` uchun. Reja va keyingi
-bosqichlar (AI, Telegram kanallar, istalgan sahifa): [WATCH_PLAN.md](WATCH_PLAN.md).
+Admin istalgan manbani kuzatadi: OLX e'lonlari yoki RSS. Qoidaga (va berilsa AI'ga) mos
+yangi element chiqsa, botga alohida xabar keladi. Faqat `ADMIN_TELEGRAM_ID` uchun. Reja va
+keyingi bosqichlar (Telegram kanallar, istalgan sahifa): [WATCH_PLAN.md](WATCH_PLAN.md).
 
 ```toml
 name = "macbook"
@@ -174,17 +175,26 @@ every = "20m"             # olx kamida 10m, rss kamida 5m
 exclude_any = ["ремонт", "запчаст"]
 price_max = 700
 currency = "USD"
+ai.prompt = '''
+M1 yoki M2, 16 GB. Ta'mirlangan bo'lsa, mos emas.
+'''
+ai.models = ["gemini/gemini-3.1-flash-lite", "groq/llama-3.3-70b-versatile"]  # zanjir; berilmasa Gemini → Groq
 ```
 
 - Birinchi tekshiruv **baseline**: mavjudlari saqlanadi, xabar yuborilmaydi.
   `url`/`params`/`source` o'zgarsa, qayta baseline.
 - Ketma-ket 3 xato → ⚠️ bir marta, tiklanganda ✅.
 - Bot har daqiqa vaqti kelgan watch'larni tekshiradi; paneldagi 🔍 shu daqiqada bajariladi.
+- **AI** (`ai.prompt` bo'lsa): qoidadan o'tganlar 10 tadan bitta chaqiruvda baholanadi → ✅/❓ xabar,
+  ❌ faqat tarixda. Zanjirdagi model xato qilsa, keyingisi. AI 3 marta javob bermasa, element ❓ bilan
+  AI'siz yuboriladi. Kunlik chaqiruv limiti `WATCH_AI_DAILY_LIMIT` (Gemini kvotasi yangiliklar bilan umumiy).
+- Model prefikslari: `gemini/`, `groq/`, `openrouter/`, `deepseek/`, `mistral/` (kalitlar `.env` da).
 
 ```bash
 uv run ogoh-watch import watches.toml   # [[watch]] jadvallari, nomi bo'yicha qo'shadi/yangilaydi
 uv run ogoh-watch export                # hammasi TOML'da
 uv run ogoh-watch run macbook           # bir marta yuklab, qoidalar natijasini chiqaradi (yozmaydi)
+uv run ogoh-watch test macbook gemini/gemini-3.1-flash-lite groq/llama-3.3-70b-versatile  # modellarni solishtirish
 ```
 
 ## Manbalar

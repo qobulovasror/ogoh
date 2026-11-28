@@ -27,6 +27,7 @@ EXPECTED_TABLES = {
     "deliveries",
     "watches",
     "watch_items",
+    "watch_ai_usage",
 }
 
 

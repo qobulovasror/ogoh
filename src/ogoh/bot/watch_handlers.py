@@ -3,6 +3,7 @@
 The router filter drops everyone else's updates, so a subscriber gets no reply and no hint.
 """
 
+import asyncio
 from datetime import UTC, datetime
 from html import escape
 
@@ -22,8 +23,9 @@ from ogoh.bot.keyboards import (
 from ogoh.config import get_settings
 from ogoh.db.models import Watch
 from ogoh.db.session import session_scope
+from ogoh.watches import ai
 from ogoh.watches.model import VERDICT, fprice, short
-from ogoh.watches.runner import history, watch_rows
+from ogoh.watches.runner import history, vote, watch_rows
 
 watch_router = Router()
 
@@ -95,12 +97,30 @@ async def handle_history(message: Message, command: CommandObject) -> None:
     await message.answer(text, reply_markup=keyboard)
 
 
+@watch_router.message(Command("wtest"))
+async def handle_wtest(message: Message, command: CommandObject) -> None:
+    """/wtest <watch> [model ...]: the latest elements judged by each model, side by side."""
+    name, *models = (command.args or "").split()
+    with session_scope() as session:
+        w = session.scalar(select(Watch).where(Watch.name == name)) if name else None
+        cfg = w.config if w else {}
+        rows = ai.sample(session, w.id) if w else []
+    if not (cfg.get("ai") and rows):
+        await message.answer("Ishlatish: /wtest &lt;watch&gt; [model ...] — watch'da ai.prompt va elementlar bo'lsin.")
+        return
+    models = models or cfg["ai"].get("models") or ai.default_models()
+    await message.answer(f"⏳ {len(rows)} ta element, {len(models)} ta model…")
+    results = await asyncio.to_thread(ai.compare, cfg["ai"]["prompt"], rows, models)
+    await message.answer(f"<pre>{escape(ai.compare_text(rows, results)[:3900])}</pre>")
+
+
 @watch_router.callback_query(F.data.startswith(f"{WATCH_PREFIX}:"))
 async def handle_watch_button(callback: CallbackQuery) -> None:
     parts = (callback.data or "").split(":")
     try:
         act, watch_id = parts[1], int(parts[2])
-        offset = max(0, int(parts[3])) if len(parts) > 3 else 0
+        arg = parts[3] if len(parts) > 3 else ""
+        offset = max(0, int(arg)) if act == "h" and arg else 0
     except (IndexError, ValueError):
         await callback.answer()
         return
@@ -110,6 +130,9 @@ async def handle_watch_button(callback: CallbackQuery) -> None:
         w = session.get(Watch, watch_id)
         if w is None:
             note = "watch topilmadi"
+        elif act in ("u", "d"):
+            item = vote(session, watch_id, arg, 1 if act == "u" else -1)
+            note = "topilmadi" if item is None else ("👍" if act == "u" else "👎") + " saqlandi"
         elif act in ("p", "r"):
             w.enabled = act == "r"
             if w.enabled:

@@ -1,7 +1,8 @@
 # Ogoh — Watch'lar rejasi (Tracker bilan birlashtirish)
 
-> Holat: **W1 tugadi** (branch `w1-watches`): review qilindi, 251 test o'tdi, `alembic check` toza. W0 (VPS) va
-> 24 soatlik sinov keyinga qoldirildi (2026-11-29 qarori). Keyingisi: W2.
+> Holat: **W1 tugadi** (branch `w1-watches`, commit `1859470`). W0 (VPS) va 24 soatlik sinov keyinga qoldirildi
+> (2026-11-29 qarori). **W2 kodi yozildi** (branch `w2-watch-ai`): 260 test o'tdi, `alembic check` toza. Haqiqiy
+> modellar bilan sinalmagan. 2026-11-29.
 > ✅ = amalda tekshirilgan, ❓ = hali tekshirilmagan, 🔎 = internetdan o'rganilgan.
 
 **Qaror (2026-11-23):** alohida loyiha bo'lgan Tracker (`~/Desktop/explore/new/tracker`) Ogoh ichiga
@@ -316,6 +317,9 @@ holati §14 da.
 - Batch + index, `pending` va qayta urinish, kesh, kunlik limit, `watch_ai_usage` va xarajat.
 - Solishtirish: `ogoh-watch test`, `/wtest`, panel `/watches/test`.
 - 👍/👎 (bot va panel), panelda prompt va model.
+- W2'da qilinmadi (keyin, kerak bo'lsa): `claude/` provayderi; token va `cost_usd` hisobi (`watch_ai_usage`
+  hozir faqat `calls`, `errors`); solishtirish chaqiruvlari kunlik limitga kirmaydi; kesh = `prompt_hash`
+  (bir element bir prompt bilan bir marta baholanadi, qayta baholash yo'q).
 - **Tayyor mezoni:** bitta watch ustida kamida 3 ta model solishtiriladi. Zanjirdagi birinchi model limitga
   uchrasa, keyingisi ishlaydi. Xabarda `reason` bor. Yangiliklar va watch'lar Gemini kvotasini birga
   oshirib yubormaydi.

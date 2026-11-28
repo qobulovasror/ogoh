@@ -22,6 +22,13 @@ class Settings(BaseSettings):
     groq_api_key: str = ""
     groq_model: str = "llama-3.3-70b-versatile"
 
+    # Watch AI (WATCH_PLAN.md §8): more OpenAI-compatible providers for `ai.models`.
+    openrouter_api_key: str = ""
+    deepseek_api_key: str = ""
+    mistral_api_key: str = ""
+    # Watch AI calls (batches of up to 10) per day, all watches. Gemini's quota is shared with news.
+    watch_ai_daily_limit: int = 200
+
     database_url: str = "sqlite:///ogoh.db"
 
     # Optional Redis for the bot's FSM (the /ask conversation state). Blank keeps

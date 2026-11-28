@@ -6,7 +6,9 @@ from dataclasses import dataclass, field
 
 VERDICT = {"yes": "✅", "maybe": "❓", "no": "❌", "rule": "🚫", "baseline": "⏺", "pending": "⏳"}
 KEYS = {"name", "source", "every", "mode", "icon", "url", "params",
-        "include_all", "include_any", "exclude_any", "price_min", "price_max", "currency"}
+        "include_all", "include_any", "exclude_any", "price_min", "price_max", "currency", "ai"}
+# `provider/model` prefixes for ai.models; watches.ai builds the providers.
+AI_PREFIXES = ("gemini", "groq", "openrouter", "deepseek", "mistral")
 
 # Per source: the shortest interval allowed, in seconds. Being polite to the site is the point.
 MIN_EVERY = {"olx": 600, "rss": 300}
@@ -32,6 +34,24 @@ def every_s(value) -> int:
     if not m:
         raise ValueError(f"every noto'g'ri: {value!r} (masalan: 20m, 6h, 1d)")
     return int(m[1]) * {"s": 1, "m": 60, "h": 3600, "d": 86400}[m[2]]
+
+
+def check_model_name(name) -> None:
+    prefix, _, model = str(name).partition("/")
+    if prefix not in AI_PREFIXES or not model:
+        raise ValueError(f"ai.models: {name!r} — provayder/model ko'rinishida, provayder: {', '.join(AI_PREFIXES)}")
+
+
+def _validate_ai(ai) -> None:
+    if not isinstance(ai, dict) or set(ai) - {"prompt", "models"}:
+        raise ValueError("ai: faqat ai.prompt va ai.models")
+    if not (isinstance(ai.get("prompt"), str) and ai["prompt"].strip()):
+        raise ValueError("ai.prompt: nima qidirilayotgani matn bilan kerak")
+    if "models" in ai:
+        if not isinstance(ai["models"], list) or not ai["models"]:
+            raise ValueError('ai.models: ro\'yxat, masalan ["gemini/gemini-3.1-flash-lite"]')
+        for name in ai["models"]:
+            check_model_name(name)
 
 
 def validate(cfg: dict) -> dict:
@@ -60,6 +80,8 @@ def validate(cfg: dict) -> dict:
         cfg["currency"] = cfg["currency"].upper()
     if "params" in cfg and not isinstance(cfg["params"], dict):
         raise ValueError("params: jadval bo'lishi kerak, masalan { category_id = 1147 }")
+    if "ai" in cfg:
+        _validate_ai(cfg["ai"])
     if src == "olx":
         if not (cfg.get("url") or cfg.get("params")):
             raise ValueError("olx: url (olx.uz qidiruv sahifasi manzili) yoki params kerak")

@@ -344,3 +344,14 @@ class WatchItem(Base):
     ai_tries: Mapped[int] = mapped_column(Integer, default=0)
     notified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     vote: Mapped[int | None] = mapped_column(SmallInteger)  # +1 / -1
+
+
+class WatchAIUsage(Base):
+    """AI calls per day and model, for WATCH_AI_DAILY_LIMIT. A new day is a row that does not exist yet."""
+
+    __tablename__ = "watch_ai_usage"
+
+    day: Mapped[date] = mapped_column(Date, primary_key=True)
+    model: Mapped[str] = mapped_column(String(64), primary_key=True)
+    calls: Mapped[int] = mapped_column(Integer, default=0)
+    errors: Mapped[int] = mapped_column(Integer, default=0)

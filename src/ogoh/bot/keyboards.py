@@ -1,3 +1,4 @@
+import hashlib
 from collections.abc import Sequence
 
 from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
@@ -147,9 +148,16 @@ def feedback_keyboard(entries: Sequence) -> InlineKeyboardMarkup | None:
     return builder.as_markup()
 
 
-def watch_item_keyboard(watch_id: int) -> InlineKeyboardMarkup:
+def key_digest(key: str) -> str:
+    return hashlib.sha1(key.encode()).hexdigest()[:12]
+
+
+def watch_item_keyboard(watch_id: int, key: str) -> InlineKeyboardMarkup:
     builder = InlineKeyboardBuilder()
+    builder.button(text="👍", callback_data=f"{WATCH_PREFIX}:u:{watch_id}:{key_digest(key)}")
+    builder.button(text="👎", callback_data=f"{WATCH_PREFIX}:d:{watch_id}:{key_digest(key)}")
     builder.button(text="⏸ watch'ni to'xtatish", callback_data=f"{WATCH_PREFIX}:p:{watch_id}")
+    builder.adjust(2, 1)
     return builder.as_markup()
 
 
