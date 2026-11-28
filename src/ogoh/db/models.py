@@ -13,6 +13,7 @@ from sqlalchemy import (
     Boolean,
     Date,
     DateTime,
+    Float,
     ForeignKey,
     Index,
     Integer,
@@ -291,3 +292,55 @@ class Feedback(Base):
     cluster_id: Mapped[int] = mapped_column(primary_key=True)
     vote: Mapped[int] = mapped_column(SmallInteger)  # +1 or -1
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class Watch(Base):
+    """An admin-defined monitor: a source plus rules (WATCH_PLAN.md §3).
+
+    The config is the validated TOML as JSON; the columns are the run state.
+    """
+
+    __tablename__ = "watches"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(String(40), unique=True)
+    config: Mapped[dict] = mapped_column(JSON)
+    enabled: Mapped[bool] = mapped_column(Boolean, default=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+    # NULL or past = due on the next tick; the panel's "check now" writes now().
+    next_run_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_run: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_ok: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    fail_count: Mapped[int] = mapped_column(Integer, default=0)
+    alerted: Mapped[bool] = mapped_column(Boolean, default=False)
+    baseline_done: Mapped[bool] = mapped_column(Boolean, default=False)
+    last_error: Mapped[str | None] = mapped_column(Text)
+
+
+class WatchItem(Base):
+    """One element a watch has seen. notified_at NULL with a yes/maybe verdict = still to send."""
+
+    __tablename__ = "watch_items"
+
+    watch_id: Mapped[int] = mapped_column(ForeignKey("watches.id"), primary_key=True)
+    key: Mapped[str] = mapped_column(String(256), primary_key=True)
+
+    title: Mapped[str] = mapped_column(Text)
+    text: Mapped[str | None] = mapped_column(Text)
+    url: Mapped[str | None] = mapped_column(String(1024))
+    price: Mapped[float | None] = mapped_column(Float)
+    currency: Mapped[str | None] = mapped_column(String(8))
+    images: Mapped[list[str]] = mapped_column(JSON, default=list)
+    state: Mapped[str | None] = mapped_column(Text)
+    prev_state: Mapped[str | None] = mapped_column(Text)
+    first_seen: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    last_seen: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+    verdict: Mapped[str] = mapped_column(String(16))  # baseline|rule|yes|maybe|no|pending
+    reason: Mapped[str | None] = mapped_column(Text)
+    model: Mapped[str | None] = mapped_column(String(64))
+    prompt_hash: Mapped[str | None] = mapped_column(String(64))
+    ai_tries: Mapped[int] = mapped_column(Integer, default=0)
+    notified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    vote: Mapped[int | None] = mapped_column(SmallInteger)  # +1 / -1

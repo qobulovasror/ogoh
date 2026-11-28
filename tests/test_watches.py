@@ -1,0 +1,410 @@
+"""Watches (WATCH_PLAN.md W1): config, rules, OLX parsing, the decision logic, the job, bot and panel.
+
+No network: sources are replaced with lists, Telegram with a recording fake.
+"""
+
+import tomllib
+from types import SimpleNamespace
+
+import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy import select
+from stubs import StubCallback, StubCommand, StubMessage, StubUser
+
+from ogoh.admin.app import create_app
+from ogoh.bot import handlers, watch_handlers
+from ogoh.config import Settings
+from ogoh.db.models import Watch, WatchItem
+from ogoh.watches import model, runner, sources
+from ogoh.watches.model import RawWatchItem
+from ogoh.watches.rules import check_rules
+
+ADMIN = 42
+OLX_URL = "https://www.olx.uz/list/q-x/"
+
+OLX = [
+    {"id": 1, "title": "MacBook Air M1", "description": "Ideal holat<br />8/256 &amp; zaryadka",
+     "url": "https://www.olx.uz/d/obyavlenie/a.html", "promotion": {"top_ad": False},
+     "location": {"city": {"name": "Toshkent"}, "district": {"name": "Chilonzor"}},
+     "photos": [{"link": "https://x.olxcdn.com/v1/files/a/image;s={width}x{height}"}],
+     "params": [{"key": "price", "value": {"value": 500, "currency": "UYE", "converted_value": 6000000}},
+                {"key": "state", "value": {"label": "Б/у"}}]},
+    {"id": 2, "title": "Noutbuk", "url": "https://www.olx.uz/d/b.html", "promotion": {}, "photos": [],
+     "params": [{"key": "price", "value": {"value": 3000000, "currency": "UZS"}}]},
+    {"id": 3, "title": "Reklama", "promotion": {"top_ad": True}, "params": []},
+]
+
+
+# --- config, rules, OLX (ported from Tracker) ------------------------------------
+
+
+def test_every():
+    assert model.every_s("20m") == 1200 and model.every_s("1d") == 86400
+    for bad in ("20", "m", "1w", ""):
+        with pytest.raises(ValueError):
+            model.every_s(bad)
+
+
+def test_every_source_has_a_minimum_interval():
+    assert set(sources.SOURCES) == set(model.MIN_EVERY)
+
+
+def test_validate():
+    ok = model.validate({"name": "w-1", "source": "olx", "url": OLX_URL, "currency": "usd"})
+    assert ok["every"] == "30m" and ok["mode"] == "new" and ok["currency"] == "USD"
+    base = {"name": "w", "source": "olx", "url": OLX_URL}
+    for extra, msg in [({"name": "Katta"}, "name"), ({"every": "5m"}, "eng kami"), ({"foo": 1}, "noma'lum"),
+                       ({"url": None}, "olx"), ({"source": "xyz"}, "source"),
+                       ({"exclude_any": "a"}, "exclude_any"), ({"price_max": "5"}, "price_max"),
+                       ({"url": "https://evil.com/"}, "url"), ({"mode": "change"}, "mode"),
+                       ({"source": "rss", "url": "ftp://x"}, "rss")]:
+        cfg = {k: v for k, v in {**base, **extra}.items() if v is not None}
+        with pytest.raises(ValueError, match=msg):
+            model.validate(cfg)
+
+
+def test_toml_roundtrip():
+    cfg = {"name": "x", "every": "20m", "include_any": ["a", 'b"q', "ў"], "price_max": 1.5, "flag": True,
+           "params": {"filter_float_price:to": 700, "category_id": 1147}, "note": "ikki\nqator'",
+           "ai": {"prompt": "A bo'lsa\nB bo'lmasa", "images": 0}, "empty": {}, "esc": "a\\b\tc\x01"}
+    assert tomllib.loads(model.to_toml(cfg)) == cfg
+
+
+def test_olx_query_and_params():
+    q = sources.olx_query(
+        "https://www.olx.uz/elektronika/q-macbook-pro/?search%5Bfilter_float_price:to%5D=700"
+        "&search%5Border%5D=created_at:desc&search%5Bfilter_enum_state%5D%5B0%5D=used&currency=UYE&page=2")
+    assert q == {"filter_float_price:to": "700", "filter_enum_state[0]": "used", "currency": "UYE",
+                 "query": "macbook pro"}
+    p = sources.olx_params({"url": "https://www.olx.uz/list/q-iphone/", "params": {"city_id": 4}})
+    assert p == {"query": "iphone", "city_id": "4", "limit": 50, "sort_by": "created_at:desc"}
+
+
+def test_olx_items():
+    a, b = sources.olx_items(OLX)
+    assert (a.key, b.key) == ("olx:1", "olx:2")
+    assert a.price == 500 and a.currency == "USD" and a.meta["price_uzs"] == 6000000
+    assert a.meta["state"] == "Б/у"
+    assert b.currency == "UZS" and b.meta["price_usd"] == 250
+    assert a.images == ["https://x.olxcdn.com/v1/files/a/image;s=1000x750"]
+    assert a.text == "📍 Toshkent, Chilonzor\nIdeal holat\n8/256 & zaryadka"
+
+
+def test_rules():
+    it = RawWatchItem("1", "Noutbuk Lenovo", "16GB RAM", price=300, currency="USD",
+                      meta={"price_usd": 300, "price_uzs": 3.6e6})
+    assert check_rules({}, it) == ""
+    assert check_rules({"include_all": ["lenovo", "ram"]}, it) == ""
+    assert "yo'q" in check_rules({"include_all": ["lenovo", "ssd"]}, it)
+    assert "hech biri" in check_rules({"include_any": ["hp", "asus"]}, it)
+    assert "taqiqlangan" in check_rules({"exclude_any": ["НОУТБУК", "noutbuk"]}, it)
+    assert "narx" in check_rules({"price_max": 250}, it)
+    assert check_rules({"price_max": 4e6, "currency": "UZS"}, it) == ""
+    assert "narx" in check_rules({"price_min": 4e6, "currency": "UZS"}, it)
+    assert check_rules({"price_max": 1, "currency": "EUR"}, it) == ""  # unknown price passes
+
+
+# --- store and decision ------------------------------------------------------------
+
+
+def _watch(session, **cfg) -> Watch:
+    watch = runner.save_watch(session, {"name": "w", "source": "olx", "url": OLX_URL, **cfg})
+    session.commit()
+    return watch
+
+
+def _verdicts(session) -> dict[str, str]:
+    session.flush()
+    session.expire_all()
+    return dict(session.execute(select(WatchItem.key, WatchItem.verdict)).all())
+
+
+def test_process_baseline_rules_and_rebaseline(session, now):
+    watch = _watch(session, exclude_any=["ремонт"])
+
+    runner.process(session, watch, [RawWatchItem("a", "A"), RawWatchItem("b", "B")], now)
+    assert set(_verdicts(session).values()) == {"baseline"} and watch.baseline_done
+
+    items = [RawWatchItem("a", "A"), RawWatchItem("c", "C"), RawWatchItem("c", "C"),
+             RawWatchItem("d", "Ремонт ноутбуков")]
+    assert runner.process(session, watch, items, now) == 2
+    assert _verdicts(session) == {"a": "baseline", "b": "baseline", "c": "yes", "d": "rule"}
+
+    rows, total = runner.history(session, watch.id, verdict="rule")
+    assert total == 1 and "ремонт" in rows[0].reason
+
+    # A rule change keeps the baseline; a new search starts a fresh one.
+    runner.save_watch(session, {**watch.config, "exclude_any": []}, watch)
+    assert watch.baseline_done
+    runner.save_watch(session, {**watch.config, "url": "https://www.olx.uz/list/q-y/"}, watch)
+    assert not watch.baseline_done
+
+    runner.delete_watch(session, watch)
+    session.commit()
+    assert _verdicts(session) == {} and session.scalar(select(Watch)) is None
+
+
+def test_names_are_unique(session):
+    _watch(session)
+    with pytest.raises(ValueError, match="allaqachon"):
+        runner.save_watch(session, {"name": "w", "source": "rss", "url": "https://a.test/feed"})
+
+
+# --- the job -------------------------------------------------------------------------
+
+
+class FakeBot:
+    def __init__(self, fail=False):
+        self.sent, self.photos, self.fail = [], [], fail
+
+    async def send_message(self, chat_id, text, **kwargs):
+        if self.fail:
+            raise RuntimeError("telegram down")
+        self.sent.append((chat_id, text))
+        return SimpleNamespace(message_id=len(self.sent))
+
+    async def send_photo(self, chat_id, photo, **kwargs):
+        self.photos.append(photo)
+
+    async def send_media_group(self, chat_id, media, **kwargs):
+        self.photos += [m.media for m in media]
+
+
+@pytest.fixture
+def job(session, monkeypatch):
+    """A watch whose source returns whatever `feed["items"]` holds (or raises it)."""
+    feed = {"items": []}
+
+    def fake(cfg):
+        if isinstance(feed["items"], Exception):
+            raise feed["items"]
+        return feed["items"]
+
+    monkeypatch.setitem(runner.SOURCES, "olx", fake)
+    monkeypatch.setattr(runner, "get_settings", lambda: Settings(admin_telegram_id=ADMIN))
+    monkeypatch.setattr(runner, "_SEND_GAP_SECONDS", 0)
+    return feed
+
+
+async def test_first_run_is_silent_and_new_items_are_sent_once(session, job):
+    watch = _watch(session, icon="🏠")
+    bot = FakeBot()
+
+    job["items"] = [RawWatchItem("a", "Old")]
+    await runner.run_due(bot)
+    assert bot.sent == []
+
+    job["items"] = [RawWatchItem("a", "Old"), RawWatchItem("b", "<New> & cheap", url="https://x.test/b",
+                                                         images=["https://i.test/1", "https://i.test/2"])]
+    session.execute(Watch.__table__.update().values(next_run_at=None))
+    session.commit()
+    await runner.run_due(bot)
+    assert len(bot.sent) == 1
+    text = bot.sent[0][1]
+    assert text.startswith("🏠 <b>w</b> ✅") and "&lt;New&gt; &amp; cheap" in text
+    assert bot.photos == ["https://i.test/1", "https://i.test/2"]
+
+    # Not due yet: nothing runs, nothing is resent.
+    await runner.run_due(bot)
+    assert len(bot.sent) == 1
+    session.expire_all()
+    assert session.get(WatchItem, (watch.id, "b")).notified_at is not None
+
+
+async def test_unsent_items_wait_for_telegram(session, job):
+    watch = _watch(session)
+    session.execute(Watch.__table__.update().values(baseline_done=True))
+    session.commit()
+    job["items"] = [RawWatchItem("a", "A")]
+
+    await runner.run_watch(FakeBot(fail=True), watch.id)
+    session.expire_all()
+    assert session.get(WatchItem, (watch.id, "a")).notified_at is None
+
+    bot = FakeBot()
+    assert await runner.send_pending(bot, watch.id) == 1 and len(bot.sent) == 1
+
+
+async def test_three_failures_alert_once_and_recovery_is_announced(session, job):
+    watch = _watch(session)
+    bot = FakeBot()
+    job["items"] = RuntimeError("HTTP 403")
+
+    for _ in range(4):
+        await runner.run_watch(bot, watch.id)
+    session.expire_all()
+    stored = session.get(Watch, watch.id)
+    assert stored.fail_count == 4 and stored.alerted and "403" in stored.last_error
+    assert [t for _, t in bot.sent if t.startswith("⚠️")] == [bot.sent[0][1]]
+    assert "3 marta" in bot.sent[0][1]
+
+    job["items"] = [RawWatchItem("a", "A")]
+    await runner.run_watch(bot, watch.id)
+    session.expire_all()
+    assert session.get(Watch, watch.id).fail_count == 0
+    assert bot.sent[-1][1].startswith("✅")
+
+
+async def test_empty_result_after_items_counts_as_a_failure(session, job):
+    watch = _watch(session)
+    job["items"] = [RawWatchItem("a", "A")]
+    await runner.run_watch(None, watch.id)
+    job["items"] = []
+    await runner.run_watch(None, watch.id)
+    session.expire_all()
+    assert session.get(Watch, watch.id).fail_count == 1
+
+
+async def test_a_new_search_drops_old_pending_and_may_be_empty(session, job):
+    watch = _watch(session)
+    session.execute(Watch.__table__.update().values(baseline_done=True))
+    session.commit()
+    job["items"] = [RawWatchItem("a", "A")]
+    await runner.run_watch(FakeBot(fail=True), watch.id)  # "a" stays unsent
+
+    session.expire_all()
+    watch = session.get(Watch, watch.id)
+    runner.save_watch(session, {**watch.config, "url": "https://www.olx.uz/list/q-y/"}, watch)
+    session.commit()
+    job["items"] = []
+    for _ in range(2):  # baseline of an empty search, then still empty: not a failure
+        await runner.run_watch(None, watch.id)
+    session.expire_all()
+    assert session.get(Watch, watch.id).fail_count == 0
+    assert await runner.send_pending(FakeBot(), watch.id) == 0
+
+
+async def test_an_edit_during_the_fetch_discards_the_old_search(session, job, monkeypatch):
+    watch = _watch(session)
+
+    def edited_meanwhile(cfg):
+        runner.save_watch(session, {**cfg, "url": "https://www.olx.uz/list/q-y/"}, watch)
+        session.commit()
+        return [RawWatchItem("old", "From the old search")]
+
+    monkeypatch.setitem(runner.SOURCES, "olx", edited_meanwhile)
+    await runner.run_watch(None, watch.id)
+    assert _verdicts(session) == {}
+
+
+# --- bot ---------------------------------------------------------------------------
+
+
+@pytest.fixture
+def admin_bot(monkeypatch):
+    monkeypatch.setattr(watch_handlers, "get_settings", lambda: Settings(admin_telegram_id=ADMIN))
+    monkeypatch.setattr(handlers, "get_settings", lambda: Settings(admin_telegram_id=ADMIN))
+
+
+def test_only_the_admin_passes_the_router_filter(admin_bot):
+    assert watch_handlers.is_admin(StubMessage(from_user=StubUser(id=ADMIN)))
+    assert not watch_handlers.is_admin(StubMessage(from_user=StubUser(id=7)))
+    assert not watch_handlers.is_admin(StubCallback(data="w:p:1", from_user=StubUser(id=7)))
+
+
+async def test_watches_history_and_buttons(session, admin_bot, now):
+    watch = _watch(session)
+    runner.process(session, watch, [RawWatchItem("a", "<b>A</b>", url="javascript:x")], now)
+    session.commit()
+
+    message = StubMessage(from_user=StubUser(id=ADMIN))
+    await watch_handlers.handle_watches(message)
+    assert "<b>w</b> · olx · har 30m" in message.replies[0]
+
+    await watch_handlers.handle_history(message, StubCommand(args="w"))
+    assert "&lt;b&gt;A&lt;/b&gt;" in message.replies[-1] and "javascript" not in message.replies[-1]
+
+    pause = StubCallback(data=f"w:p:{watch.id}", from_user=StubUser(id=ADMIN))
+    await watch_handlers.handle_watch_button(pause)
+    session.expire_all()
+    assert not session.get(Watch, watch.id).enabled and pause.answered == ["⏸ to'xtatildi"]
+
+    check = StubCallback(data=f"w:c:{watch.id}", from_user=StubUser(id=ADMIN))
+    await watch_handlers.handle_watch_button(check)
+    assert check.answered == ["⏸ avval yoqing"]
+
+    await watch_handlers.handle_watch_button(StubCallback(data="w:bad", from_user=StubUser(id=ADMIN)))
+
+
+async def test_stats_shows_watches_to_the_admin_only(session, admin_bot):
+    _watch(session)
+    admin = StubMessage(from_user=StubUser(id=ADMIN))
+    other = StubMessage(from_user=StubUser(id=7, username="other"))
+    await handlers.handle_stats(admin)
+    await handlers.handle_stats(other)
+    assert "Watch'lar: <b>1</b>" in admin.replies[0]
+    assert "Watch" not in other.replies[0]
+
+
+# --- panel ---------------------------------------------------------------------------
+
+
+@pytest.fixture
+def panel(session):
+    from datetime import UTC, datetime, timedelta
+
+    from ogoh.db.models import AdminLoginCode
+
+    client = TestClient(create_app(Settings(admin_telegram_id=ADMIN, admin_session_secret="t")))
+    session.add(AdminLoginCode(code="111111", telegram_id=ADMIN,
+                               expires_at=datetime.now(UTC) + timedelta(minutes=5)))
+    session.commit()
+    client.post("/login", data={"code": "111111"})
+    return client
+
+
+def test_panel_add_edit_and_delete_a_watch(session, panel):
+    toml = 'name = "hn"\nsource = "rss"\nurl = "https://hnrss.org/newest"\nevery = "1h"\n'
+    resp = panel.post("/watches/save", data={"watch_id": 0, "toml": toml}, follow_redirects=False)
+    assert resp.status_code == 303
+    watch = session.scalar(select(Watch).where(Watch.name == "hn"))
+    assert watch.config["every"] == "1h" and watch.next_run_at is not None
+
+    assert "hn" in panel.get("/watches").text
+    assert "url = &quot;https://hnrss.org/newest&quot;" in panel.get(f"/watches/{watch.id}").text
+
+    bad = panel.post("/watches/save", data={"watch_id": watch.id, "toml": "name = "})
+    assert bad.status_code == 400 and "name = " in bad.text
+
+    renamed = toml.replace('"hn"', '"hn-2"')
+    panel.post("/watches/save", data={"watch_id": watch.id, "toml": renamed})
+    session.expire_all()
+    assert session.get(Watch, watch.id).name == "hn-2"
+
+    panel.post(f"/watches/{watch.id}/delete", data={})
+    session.expire_all()
+    assert session.get(Watch, watch.id) is not None  # the checkbox is required
+    panel.post(f"/watches/{watch.id}/delete", data={"yes": "on"})
+    session.expunge_all()
+    assert session.scalar(select(Watch)) is None
+
+
+def test_panel_history_escapes_what_the_site_sent(session, panel, now):
+    watch = _watch(session)
+    runner.process(session, watch, [RawWatchItem(
+        "x", "<script>alert(1)</script>", url="javascript:alert(1)", images=["javascript:y"])], now)
+    session.commit()
+
+    page = panel.get(f"/watches/history?watch={watch.id}").text
+    assert "<script>alert" not in page and "&lt;script&gt;" in page
+    assert "javascript:" not in page and "referrerpolicy='no-referrer'" in page
+
+
+def test_panel_check_now_and_toggle(session, panel):
+    watch = _watch(session)
+    session.execute(Watch.__table__.update().values(next_run_at=None))
+    session.commit()
+
+    panel.post(f"/watches/{watch.id}/check")
+    session.expire_all()
+    assert session.get(Watch, watch.id).next_run_at is not None
+
+    panel.post(f"/watches/{watch.id}/toggle")
+    session.expire_all()
+    assert not session.get(Watch, watch.id).enabled
+
+
+def test_the_panel_is_closed_without_login(session):
+    client = TestClient(create_app(Settings(admin_telegram_id=ADMIN, admin_session_secret="t")))
+    assert client.get("/watches", follow_redirects=False).status_code == 303
+    assert client.post("/watches/save", data={"toml": ""}, follow_redirects=False).status_code == 303

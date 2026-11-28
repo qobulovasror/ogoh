@@ -7,8 +7,10 @@ through the same session_scope, so a change here is a change everywhere.
 """
 
 import logging
+import tomllib
 from datetime import UTC, datetime, timedelta
 from html import escape
+from urllib.parse import urlencode
 
 from fastapi import FastAPI, Form, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
@@ -30,11 +32,15 @@ from ogoh.db.models import (
     User,
     UserKeyword,
     UserTopic,
+    Watch,
+    WatchItem,
 )
 from ogoh.db.session import session_scope
 from ogoh.pipeline.digest import as_utc
 from ogoh.sources.registry import FETCHERS
 from ogoh.taxonomy import TAG_KEYS, TAGS
+from ogoh.watches.model import VERDICT, fprice, short, to_toml
+from ogoh.watches.runner import delete_watch, history, save_watch, watch_rows
 from ogoh.worker import run_pipeline
 
 log = logging.getLogger(__name__)
@@ -42,6 +48,7 @@ log = logging.getLogger(__name__)
 _DIGEST_MODES = ("instant", "daily", "weekly", "off")
 _IN_CODE = frozenset(fetcher.name for fetcher in FETCHERS)
 _LANGS = ("uz", "en")
+_HISTORY_PAGE = 30
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -466,6 +473,135 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
         return RedirectResponse(f"/users/{user_id}?msg=" + _q("Saqlandi"), status_code=303)
 
+
+    # ---- watches -------------------------------------------------------------
+    # Static paths before /watches/{watch_id}, which would otherwise swallow them.
+
+    @app.get("/watches", response_class=HTMLResponse)
+    async def watches_list(request: Request, msg: str = "") -> HTMLResponse:
+        if guard := _guarded(request):
+            return guard
+        with session_scope() as session:
+            table_rows = [_watch_row(w, day, total) for w, day, total in watch_rows(session)]
+        flash = f"<p class='flash'>{escape(msg)}</p>" if msg else ""
+        body = (
+            f"<h1>Watch'lar</h1>{flash}"
+            "<p><a href='/watches/new'>+ Yangi watch</a> · <a href='/watches/history'>Tarix</a></p>"
+            + html.table(
+                ["", "Nomi", "Manba", "Oraliq", "Oxirgi tekshiruv", "24s", "Jami", "Xato", "Amal"],
+                table_rows,
+            )
+        )
+        return HTMLResponse(html.page("Watch'lar", body, active="/watches"))
+
+    @app.get("/watches/history", response_class=HTMLResponse)
+    async def watches_history(
+        request: Request, watch: int = 0, v: str = "", q: str = "", o: int = 0
+    ) -> HTMLResponse:
+        if guard := _guarded(request):
+            return guard
+        o, q = max(0, o), q.strip()
+        with session_scope() as session:
+            rows, total = history(session, watch, v, q, _HISTORY_PAGE, o)
+            names = dict(session.execute(select(Watch.id, Watch.name).order_by(Watch.name)).all())
+            cards = "".join(_watch_card(r, names.get(r.watch_id, "?")) for r in rows)
+
+        filters = (
+            "<form method='get' action='/watches/history' class='row'>"
+            + _select("watch", [(0, "— hamma watch —")] + list(names.items()), watch)
+            + _select("v", [("", "— hamma hukm —")] + [(k, f"{i} {k}") for k, i in VERDICT.items()], v)
+            + f"<input name='q' value='{escape(q)}' placeholder='qidiruv'><button>Ko'rsat</button></form>"
+        )
+        args = {"watch": watch, "v": v, "q": q}
+        nav = []
+        if o:
+            nav.append(f"<a href='?{escape(urlencode({**args, 'o': max(0, o - _HISTORY_PAGE)}))}'>◀ oldingi</a>")
+        if o + _HISTORY_PAGE < total:
+            nav.append(f"<a href='?{escape(urlencode({**args, 'o': o + _HISTORY_PAGE}))}'>keyingi ▶</a>")
+        body = (
+            f"<h1>Watch tarixi</h1>{filters}<p class='muted'>{total} ta</p>"
+            + (cards or "<p class='muted'>Hech narsa topilmadi.</p>")
+            + f"<p>{' · '.join(nav)}</p>"
+        )
+        return HTMLResponse(html.page("Watch tarixi", body, active="/watches"))
+
+    @app.get("/watches/new", response_class=HTMLResponse)
+    async def watches_new(request: Request) -> HTMLResponse:
+        if guard := _guarded(request):
+            return guard
+        return HTMLResponse(html.page("Yangi watch", _watch_form(0, "Yangi watch", _WATCH_TEMPLATE), active="/watches"))
+
+    @app.post("/watches/save", response_class=HTMLResponse)
+    async def watches_save(request: Request, watch_id: int = Form(0), toml: str = Form("")):
+        if guard := _guarded(request):
+            return guard
+        text = toml.replace("\r\n", "\n")
+        try:
+            cfg = tomllib.loads(text)
+            with session_scope() as session:
+                watch = session.get(Watch, watch_id) if watch_id else None
+                if watch_id and watch is None:
+                    raise ValueError("watch topilmadi (o'chirilgan bo'lishi mumkin)")
+                name = save_watch(session, cfg, watch).name
+        except ValueError as exc:  # tomllib.TOMLDecodeError is a ValueError too
+            title = "Yangi watch" if not watch_id else "Watch"
+            form = _watch_form(watch_id, title, text, str(exc))
+            return HTMLResponse(html.page(title, form, active="/watches"), status_code=400)
+        msg = f"Saqlandi: {name}. 1 daqiqa ichida tekshiriladi."
+        return RedirectResponse("/watches?msg=" + _q(msg), status_code=303)
+
+    @app.get("/watches/{watch_id}", response_class=HTMLResponse)
+    async def watches_edit(request: Request, watch_id: int) -> HTMLResponse:
+        if guard := _guarded(request):
+            return guard
+        with session_scope() as session:
+            watch = session.get(Watch, watch_id)
+            if watch is None:
+                return HTMLResponse(html.page("404", "<h1>Topilmadi</h1>"), status_code=404)
+            form = _watch_form(watch.id, watch.name, to_toml(watch.config))
+        return HTMLResponse(html.page(watch.name, form, active="/watches"))
+
+    @app.post("/watches/{watch_id}/toggle")
+    async def watches_toggle(request: Request, watch_id: int) -> RedirectResponse:
+        if guard := _guarded(request):
+            return guard
+        msg = "Topilmadi"
+        with session_scope() as session:
+            watch = session.get(Watch, watch_id)
+            if watch is not None:
+                watch.enabled = not watch.enabled
+                if watch.enabled:
+                    watch.next_run_at = datetime.now(UTC)
+                msg = f"{watch.name}: " + ("yoqildi" if watch.enabled else "to'xtatildi")
+        return RedirectResponse("/watches?msg=" + _q(msg), status_code=303)
+
+    @app.post("/watches/{watch_id}/check")
+    async def watches_check(request: Request, watch_id: int) -> RedirectResponse:
+        if guard := _guarded(request):
+            return guard
+        msg = "Topilmadi"
+        with session_scope() as session:
+            watch = session.get(Watch, watch_id)
+            if watch is not None:
+                # The panel is another process: the bot's watches job picks this up within a minute.
+                watch.next_run_at = datetime.now(UTC)
+                msg = f"{watch.name}: 1 daqiqa ichida tekshiriladi"
+        return RedirectResponse("/watches?msg=" + _q(msg), status_code=303)
+
+    @app.post("/watches/{watch_id}/delete")
+    async def watches_delete(request: Request, watch_id: int, yes: str = Form("")) -> RedirectResponse:
+        if guard := _guarded(request):
+            return guard
+        if not yes:
+            return RedirectResponse(f"/watches/{watch_id}", status_code=303)
+        msg = "Topilmadi"
+        with session_scope() as session:
+            watch = session.get(Watch, watch_id)
+            if watch is not None:
+                msg = f"O'chirildi: {watch.name}"
+                delete_watch(session, watch)
+        return RedirectResponse("/watches?msg=" + _q(msg), status_code=303)
+
     return app
 
 
@@ -641,4 +777,107 @@ def _user_form(user: User, topics: set[str], keywords: str, msg: str) -> str:
         f"<label>Mavzular (qoidalar)</label><div>{topic_boxes}</div>"
         f"<label>Kalit so'zlar</label><input name='keywords' size='50' value='{escape(keywords)}'>"
         "<div style='margin-top:.8rem'><button>Saqlash</button></div></form>"
+    )
+
+
+# --- watches --------------------------------------------------------------------
+
+_WATCH_TEMPLATE = """name = "yangi-watch"
+source = "olx"
+# olx.uz'da qidiruv va filtrlarni tanlang, brauzerdagi manzilni shu yerga qo'ying
+url = "https://www.olx.uz/elektronika/kompyutery/noutbuki/q-macbook/"
+every = "20m"
+# include_any = ["m1", "m2"]
+# exclude_any = ["ремонт", "запчаст"]
+# price_max = 700
+# currency = "USD"
+"""
+
+_WATCH_EXAMPLE_RSS = """name = "hn-claude"
+source = "rss"
+url = "https://hnrss.org/newest?q=claude"
+every = "30m"
+icon = "📰"
+"""
+
+_WATCH_KEYS = (
+    ("name", "nomi: kichik lotin harflar, raqam, - va _ (40 belgigacha)"),
+    ("source", "manba: olx yoki rss"),
+    ("url", "olx: qidiruv sahifasi manzili, filtrlari bilan; rss: RSS/Atom manzili"),
+    ("params", "olx API parametrlari to'g'ridan-to'g'ri, masalan { category_id = 1147, city_id = 4 }"),
+    ("every", "tekshirish oralig'i: 20m, 1h, 1d (olx kamida 10m, rss kamida 5m)"),
+    ("include_all", "hamma so'z bo'lishi kerak"),
+    ("include_any", "kamida bitta so'z bo'lishi kerak"),
+    ("exclude_any", "bitta so'z bo'lsa ham tashlanadi"),
+    ("price_min, price_max", "narx chegarasi"),
+    ("currency", "narx chegarasi valyutasi: USD yoki UZS"),
+    ("icon", 'xabardagi belgi, masalan "🏠"'),
+)
+
+
+def _safe_url(url: str | None) -> str:
+    return url if (url or "").startswith(("http://", "https://")) else "#"
+
+
+def _watch_row(w: Watch, day: int, total: int) -> list[str]:
+    err = f"<span style='color:#c23b3b'>⚠️ {escape(short(w.last_error, 60))}</span>" if w.fail_count else ""
+    toggle = (
+        f"<form method='post' action='/watches/{w.id}/toggle' class='inline'>"
+        f"<button class='ghost' title='yoq/to‘xtat'>{'⏸' if w.enabled else '▶️'}</button></form>"
+    )
+    check = (
+        f"<form method='post' action='/watches/{w.id}/check' class='inline'>"
+        "<button class='ghost' title='hozir tekshir'>🔍</button></form>"
+        if w.enabled else ""
+    )
+    return [
+        "▶️" if w.enabled else "⏸",
+        f"<a href='/watches/{w.id}'>{escape(w.name)}</a>",
+        escape(str(w.config.get("source", ""))),
+        escape(str(w.config.get("every", ""))),
+        f"<span class='muted'>{_fmt(w.last_run)}</span>",
+        str(day),
+        str(total),
+        err,
+        f"{toggle} {check} <a href='/watches/history?watch={w.id}' title='tarix'>📜</a>",
+    ]
+
+
+def _watch_form(watch_id: int, title: str, text: str, err: str = "") -> str:
+    error = f"<p class='flash' style='background:#f7e3e3'>{escape(err)}</p>" if err else ""
+    keys = "".join(f"<tr><td><code>{escape(k)}</code></td><td>{escape(d)}</td></tr>" for k, d in _WATCH_KEYS)
+    delete = (
+        f"<form method='post' action='/watches/{watch_id}/delete' style='margin-top:1.2rem'>"
+        "<label style='display:inline'><input type='checkbox' name='yes' required> "
+        "tarixi bilan o'chirilsin</label> <button class='danger'>O'chirish</button></form>"
+        if watch_id else ""
+    )
+    return (
+        f"<p><a href='/watches'>← ro'yxat</a></p><h1>{escape(title)}</h1>{error}"
+        "<form method='post' action='/watches/save'>"
+        f"<input type='hidden' name='watch_id' value='{watch_id}'>"
+        f"<textarea name='toml' class='code' spellcheck='false'>{escape(text)}</textarea>"
+        "<div style='margin-top:.6rem'><button>Saqlash</button></div></form>"
+        f"<details><summary>Kalitlar</summary><table>{keys}</table></details>"
+        f"<details><summary>Namuna: RSS</summary><pre>{escape(_WATCH_EXAMPLE_RSS)}</pre></details>"
+        f"{delete}"
+    )
+
+
+def _watch_card(r: WatchItem, watch_name: str) -> str:
+    """Element text and image links come from a third-party site: all escaped, links http(s) only."""
+    url = escape(_safe_url(r.url))
+    pics = "".join(
+        f"<a href='{url}' target='_blank' rel='noreferrer'><img src='{escape(_safe_url(u))}' "
+        "loading='lazy' referrerpolicy='no-referrer' alt=''></a>"
+        for u in (r.images or [])[:3]
+    )
+    reason = f"<div>💬 {escape(r.reason)}</div>" if r.reason else ""
+    sent = " · 📨 yuborilgan" if r.notified_at else ""
+    return (
+        f"<div class='card wi'><div class='pics'>{pics}</div><div>"
+        f"<div>{VERDICT.get(r.verdict, '')} <a href='{url}' target='_blank' rel='noreferrer'>"
+        f"<b>{escape(r.title or '')}</b></a> {escape(fprice(r.price, r.currency))}</div>"
+        f"<div class='muted'>{escape(watch_name)} · {_fmt(r.first_seen)}{sent}</div>"
+        f"<div>{escape(short(r.text, 300))}</div>{reason}</div></div>"
     )

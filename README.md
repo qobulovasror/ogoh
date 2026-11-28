@@ -117,6 +117,8 @@ o'zgargan ustunni tegmay qoldiradi — ya'ni sxema va model jimgina ayrilib keta
 | `/stop` | obunani bekor qilish (o'chirmaydi, sozlama qoladi) |
 | `/ask` | qidiruv agenti bilan suhbat (yoqilgan foydalanuvchiga) |
 | `/admin` | admin panelga bir martalik kod (faqat admin) |
+| `/watches` | watch'lar: holat, ⏸ ▶️ 🔍 📜 tugmalari (faqat admin) |
+| `/history <watch>` | watch topganlari va rad etilganlari, sababi bilan (faqat admin) |
 
 Har bir yangilik ostida 👍/👎 tugmalari. Mavzu tanlanmasa — hammasi yuboriladi.
 `instant` rejim faqat 8/10 va undan yuqori bahoni yuboradi (model chiqishi, limit
@@ -156,6 +158,34 @@ sessiya. Bot va pipeline bilan bir xil DB ga yozadi.
 | `/items` | yangiliklar, bittasini qayta baholash |
 | `/agent` | agent transkriptlari va foydalanish |
 | `/users` | foydalanuvchi sozlamalarini ko'rish/tahrir |
+| `/watches` | watch qo'shish/tahrir (TOML), ⏸ ▶️ 🔍, tarix |
+
+## Watch'lar
+
+Admin istalgan manbani kuzatadi: OLX e'lonlari yoki RSS. Qoidaga mos yangi element
+chiqsa, botga alohida xabar keladi. Faqat `ADMIN_TELEGRAM_ID` uchun. Reja va keyingi
+bosqichlar (AI, Telegram kanallar, istalgan sahifa): [WATCH_PLAN.md](WATCH_PLAN.md).
+
+```toml
+name = "macbook"
+source = "olx"            # yoki "rss"
+url = "https://www.olx.uz/elektronika/kompyutery/noutbuki/q-macbook/"
+every = "20m"             # olx kamida 10m, rss kamida 5m
+exclude_any = ["ремонт", "запчаст"]
+price_max = 700
+currency = "USD"
+```
+
+- Birinchi tekshiruv **baseline**: mavjudlari saqlanadi, xabar yuborilmaydi.
+  `url`/`params`/`source` o'zgarsa, qayta baseline.
+- Ketma-ket 3 xato → ⚠️ bir marta, tiklanganda ✅.
+- Bot har daqiqa vaqti kelgan watch'larni tekshiradi; paneldagi 🔍 shu daqiqada bajariladi.
+
+```bash
+uv run ogoh-watch import watches.toml   # [[watch]] jadvallari, nomi bo'yicha qo'shadi/yangilaydi
+uv run ogoh-watch export                # hammasi TOML'da
+uv run ogoh-watch run macbook           # bir marta yuklab, qoidalar natijasini chiqaradi (yozmaydi)
+```
 
 ## Manbalar
 
@@ -200,6 +230,7 @@ bot/         aiogram handlerlar, agent handlerlar, klaviaturalar
 admin/       FastAPI veb panel (auth, route, html)
 notify/      Telegram yetkazish
 worker.py    davriy vazifa: pipeline + yetkazish
+watches/     watch'lar: config, qoidalar, manbalar (olx, rss), runner, ogoh-watch
 db/          SQLAlchemy modellar
 migrations/  alembic
 tests/       214 test

@@ -19,8 +19,10 @@ from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from ogoh import logsetup
 from ogoh.bot.agent_handlers import agent_router
 from ogoh.bot.handlers import router
+from ogoh.bot.watch_handlers import watch_router
 from ogoh.config import Settings, get_settings
 from ogoh.db.session import init_db
+from ogoh.watches.runner import run_due
 from ogoh.worker import deliver_due_digests, run_pipeline
 
 log = logging.getLogger("ogoh.bot")
@@ -87,6 +89,7 @@ async def _run() -> int:
     dispatcher = Dispatcher(storage=build_storage(settings))
     dispatcher.include_router(router)
     dispatcher.include_router(agent_router)
+    dispatcher.include_router(watch_router)
 
     scheduler = AsyncIOScheduler(timezone="UTC")
     scheduler.add_job(
@@ -102,8 +105,19 @@ async def _run() -> int:
         coalesce=True,
         misfire_grace_time=300,
     )
+    # Its own job, so a stuck feed or LLM in the pipeline never delays a watch, and back.
+    scheduler.add_job(
+        run_due,
+        "interval",
+        seconds=60,
+        args=[bot],
+        id="watches",
+        max_instances=1,
+        coalesce=True,
+        misfire_grace_time=60,
+    )
     scheduler.start()
-    log.info("scheduler started — pipeline every %d minutes", _INTERVAL_MINUTES)
+    log.info("scheduler started — pipeline every %d minutes, watches every minute", _INTERVAL_MINUTES)
 
     try:
         await dispatcher.start_polling(bot)

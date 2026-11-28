@@ -12,6 +12,7 @@ LANG_PREFIX = "lang"
 HOUR_PREFIX = "hour"
 TZ_PREFIX = "tz"
 LEVEL_PREFIX = "level"
+WATCH_PREFIX = "w"  # w:<act>:<watch_id>[:offset], admin only
 DONE = "done"
 
 # A digest of ten stories would be twenty buttons — a wall under every message.
@@ -143,4 +144,35 @@ def feedback_keyboard(entries: Sequence) -> InlineKeyboardMarkup | None:
             InlineKeyboardButton(text=f"{position} 👍", callback_data=f"{VOTE_PREFIX}:{cluster}:1"),
             InlineKeyboardButton(text=f"{position} 👎", callback_data=f"{VOTE_PREFIX}:{cluster}:-1"),
         )
+    return builder.as_markup()
+
+
+def watch_item_keyboard(watch_id: int) -> InlineKeyboardMarkup:
+    builder = InlineKeyboardBuilder()
+    builder.button(text="⏸ watch'ni to'xtatish", callback_data=f"{WATCH_PREFIX}:p:{watch_id}")
+    return builder.as_markup()
+
+
+def watch_keyboard(watch_id: int, enabled: bool) -> InlineKeyboardMarkup:
+    builder = InlineKeyboardBuilder()
+    if enabled:
+        builder.button(text="⏸ to'xtat", callback_data=f"{WATCH_PREFIX}:p:{watch_id}")
+    else:
+        builder.button(text="▶️ yoq", callback_data=f"{WATCH_PREFIX}:r:{watch_id}")
+    builder.button(text="🔍 tekshir", callback_data=f"{WATCH_PREFIX}:c:{watch_id}")
+    builder.button(text="📜 tarix", callback_data=f"{WATCH_PREFIX}:h:{watch_id}:0")
+    return builder.as_markup()
+
+
+def watch_history_keyboard(watch_id: int, offset: int) -> InlineKeyboardMarkup:
+    builder = InlineKeyboardBuilder()
+    builder.button(text="Keyingi ▶", callback_data=f"{WATCH_PREFIX}:h:{watch_id}:{offset}")
+    return builder.as_markup()
+
+
+def watch_pick_keyboard(watches: Sequence[tuple[int, str]]) -> InlineKeyboardMarkup:
+    builder = InlineKeyboardBuilder()
+    for watch_id, name in watches:
+        builder.button(text=name, callback_data=f"{WATCH_PREFIX}:h:{watch_id}:0")
+    builder.adjust(1)
     return builder.as_markup()

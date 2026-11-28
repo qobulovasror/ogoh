@@ -49,6 +49,9 @@ label { display: block; margin: .5rem 0 .15rem; font-size: .85rem; color: #7a828
 .row { display: flex; gap: .5rem; flex-wrap: wrap; align-items: end; }
 pre { white-space: pre-wrap; word-break: break-word; background: #f0f1f4; padding: .8rem; border-radius: 8px; }
 @media (prefers-color-scheme: dark) { pre { background: #12141a; } }
+textarea.code { width: 100%; min-height: 22rem; font: 13px/1.4 ui-monospace, monospace; }
+.wi { display: flex; flex-wrap: wrap; gap: .8rem; } .pics { display: flex; gap: .3rem; }
+.pics img { width: 96px; height: 72px; object-fit: cover; border-radius: 6px; background: #8882; }
 """
 
 _NAV = (
@@ -57,6 +60,7 @@ _NAV = (
     ("/items", "Yangiliklar"),
     ("/users", "Foydalanuvchilar"),
     ("/agent", "Agent"),
+    ("/watches", "Watch'lar"),
 )
 
 
