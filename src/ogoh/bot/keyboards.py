@@ -14,6 +14,7 @@ HOUR_PREFIX = "hour"
 TZ_PREFIX = "tz"
 LEVEL_PREFIX = "level"
 WATCH_PREFIX = "w"  # w:<act>:<watch_id>[:offset], admin only
+DRAFT_PREFIX = "wn"  # wn:save / wn:drop, the /new draft, admin only
 DONE = "done"
 
 _FREQ_LABELS = {
@@ -166,6 +167,13 @@ def watch_keyboard(watch_id: int, enabled: bool) -> InlineKeyboardMarkup:
         builder.button(text="▶️ yoq", callback_data=f"{WATCH_PREFIX}:r:{watch_id}")
     builder.button(text="🔍 tekshir", callback_data=f"{WATCH_PREFIX}:c:{watch_id}")
     builder.button(text="📜 tarix", callback_data=f"{WATCH_PREFIX}:h:{watch_id}:0")
+    return builder.as_markup()
+
+
+def watch_draft_keyboard() -> InlineKeyboardMarkup:
+    builder = InlineKeyboardBuilder()
+    builder.button(text="✅ Saqlash", callback_data=f"{DRAFT_PREFIX}:save")
+    builder.button(text="❌ Bekor", callback_data=f"{DRAFT_PREFIX}:drop")
     return builder.as_markup()
 
 

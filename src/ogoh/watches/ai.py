@@ -41,6 +41,9 @@ class _Named:
     def judge_watch(self, prompt, items):
         return self._inner.judge_watch(prompt, items)
 
+    def draft_watch(self, prompt):
+        return self._inner.draft_watch(prompt)
+
 
 def provider(name: str, settings: Settings | None = None) -> _Named:
     """One provider for `provider/model`; its `.model` is the full name, as stored and shown."""

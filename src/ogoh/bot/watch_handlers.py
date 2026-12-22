@@ -15,7 +15,9 @@ from sqlalchemy.orm import Session
 
 from ogoh.bot.handlers import _ago
 from ogoh.bot.keyboards import (
+    DRAFT_PREFIX,
     WATCH_PREFIX,
+    watch_draft_keyboard,
     watch_history_keyboard,
     watch_keyboard,
     watch_pick_keyboard,
@@ -23,13 +25,15 @@ from ogoh.bot.keyboards import (
 from ogoh.config import get_settings
 from ogoh.db.models import Watch
 from ogoh.db.session import session_scope
-from ogoh.watches import ai
-from ogoh.watches.model import VERDICT, fprice, short, state_line
-from ogoh.watches.runner import history, run_watch, vote, watch_rows
+from ogoh.watches import ai, draft
+from ogoh.watches.model import VERDICT, fprice, short, state_line, to_toml
+from ogoh.watches.runner import history, run_watch, save_watch, vote, watch_rows
 
 watch_router = Router()
 
 _PAGE = 10
+# The /new draft waiting for ✅/❌, per admin. Lost on restart: /new again.
+_drafts: dict[int, dict] = {}
 
 
 def is_admin(obj) -> bool:
@@ -79,7 +83,7 @@ async def handle_watches(message: Message) -> None:
     with session_scope() as session:
         rows = [(w.id, w.enabled, watch_line(w, day, total)) for w, day, total in watch_rows(session)]
     if not rows:
-        await message.answer("Hali watch yo'q. Admin panelda qo'shing (Watch'lar sahifasi).")
+        await message.answer("Hali watch yo'q. /new bilan yoki admin panelda qo'shing.")
         return
     for watch_id, enabled, text in rows:
         await message.answer(text, reply_markup=watch_keyboard(watch_id, enabled))
@@ -114,6 +118,59 @@ async def handle_wtest(message: Message, command: CommandObject) -> None:
     await message.answer(f"⏳ {len(rows)} ta element, {len(models)} ta model…")
     results = await asyncio.to_thread(ai.compare, cfg["ai"]["prompt"], rows, models)
     await message.answer(f"<pre>{escape(ai.compare_text(rows, results)[:3900])}</pre>")
+
+
+_NEW_USAGE = (
+    "Ishlatish: <code>/new havola va nima kerakligi</code>\n"
+    "Masalan: <code>/new https://www.olx.uz/... macbook M1 16GB, 700$ gacha, ta'mirlangani kerak emas</code>"
+)
+
+
+@watch_router.message(Command("new"))
+async def handle_new(message: Message, command: CommandObject) -> None:
+    """/new <link and words>: AI drafts the TOML, one trial fetch, then ✅ saves or ❌ drops it."""
+    request = (command.args or "").strip()
+    if not request:
+        await message.answer(_NEW_USAGE)
+        return
+    await message.answer("⏳ Qoralama tuzilyapti…")
+    try:
+        cfg, note = await asyncio.to_thread(draft.make, request)
+    except ValueError as exc:
+        await message.answer(f"❌ {escape(str(exc))}")
+        return
+    tried = await asyncio.to_thread(draft.trial, cfg)
+    _drafts[message.from_user.id] = cfg
+    cfg = {"name": cfg["name"], **cfg}  # shown name first
+    text = f"<pre>{escape(to_toml(cfg))}</pre>"
+    if note:
+        text += f"\n💬 {escape(short(note, 300))}"
+    text += f"\n\n{escape(tried)}\n\nTo'g'rilash: /new ni aniqroq yozing yoki saqlab, panelda tahrirlang."
+    await message.answer(text, reply_markup=watch_draft_keyboard())
+
+
+@watch_router.callback_query(F.data.startswith(f"{DRAFT_PREFIX}:"))
+async def handle_draft_button(callback: CallbackQuery, bot: Bot | None = None) -> None:
+    cfg = _drafts.pop(callback.from_user.id, None)
+    if isinstance(callback.message, Message):
+        await callback.message.edit_reply_markup(reply_markup=None)
+    if cfg is None or callback.data != f"{DRAFT_PREFIX}:save":
+        await callback.answer("bekor qilindi" if cfg else "qoralama topilmadi — /new ni qayta yuboring")
+        return
+    try:
+        with session_scope() as session:
+            watch_id = save_watch(session, cfg).id
+    except ValueError as exc:
+        await callback.answer()
+        if isinstance(callback.message, Message):
+            await callback.message.answer(f"❌ {escape(str(exc))}")
+        return
+    first = ("xabar holat o'zgarganda keladi" if cfg["mode"] == "change"
+             else "birinchi tekshiruv baseline: hozirgilar eslab qolinadi, xabar faqat yangilariga")
+    await callback.answer("✅ saqlandi")
+    if isinstance(callback.message, Message):
+        await callback.message.answer(f"✅ <b>{escape(cfg['name'])}</b> saqlandi — {first}.")
+    await run_watch(bot, watch_id)
 
 
 @watch_router.callback_query(F.data.startswith(f"{WATCH_PREFIX}:"))

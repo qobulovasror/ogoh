@@ -71,6 +71,12 @@ class WatchVerdict:
     reason: str = ""
 
 
+@dataclass(slots=True)
+class WatchDraft:
+    toml: str
+    note: str = ""
+
+
 class LLMProvider(Protocol):
     """Free tiers change their terms; providers get swapped. Keep that a config edit."""
 
@@ -97,4 +103,8 @@ class LLMProvider(Protocol):
 
     def judge_watch(self, prompt: str, items: list[WatchInput]) -> list[WatchVerdict]:
         """Does each element match the admin's prompt? Matched back by index, like classify_batch."""
+        ...
+
+    def draft_watch(self, prompt: str) -> WatchDraft:
+        """A watch config in TOML from the admin's words (/new); the caller validates it."""
         ...

@@ -24,10 +24,12 @@ from ogoh.llm.base import (
     ResearchInput,
     ResearchResult,
     Verdict,
+    WatchDraft,
     WatchInput,
     WatchVerdict,
 )
 from ogoh.llm.prompts import (
+    DRAFT_SYSTEM_INSTRUCTION,
     PAIR_SYSTEM_INSTRUCTION,
     RESEARCH_SYSTEM_INSTRUCTION,
     SYSTEM_INSTRUCTION,
@@ -55,6 +57,10 @@ _ENVELOPE_PAIRS = (
 _ENVELOPE_WATCH = (
     '\n\nReturn one JSON object, no prose around it, of the form: '
     '{"verdicts": [{"index": <int>, "verdict": "yes"|"maybe"|"no", "reason": <str>}]}'
+)
+_ENVELOPE_DRAFT = (
+    '\n\nReturn one JSON object, no prose around it, of the form: '
+    '{"toml": <str>, "note": <str>}'
 )
 _ENVELOPE_RESEARCH = (
     '\n\nReturn one JSON object, no prose around it, of the form: '
@@ -93,6 +99,11 @@ class _WatchVerdict(BaseModel):
 
 class _WatchBatch(BaseModel):
     verdicts: list[_WatchVerdict]
+
+
+class _Draft(BaseModel):
+    toml: str
+    note: str = ""
 
 
 class _Research(BaseModel):
@@ -175,3 +186,8 @@ class GroqProvider:
         )
         batch = _WatchBatch.model_validate_json(raw)
         return [WatchVerdict(v.index, v.verdict, v.reason.strip()) for v in batch.verdicts]
+
+    def draft_watch(self, prompt: str) -> WatchDraft:
+        raw = self._complete(DRAFT_SYSTEM_INSTRUCTION, prompt + _ENVELOPE_DRAFT, 0.2)
+        draft = _Draft.model_validate_json(raw)
+        return WatchDraft(draft.toml, draft.note.strip())
