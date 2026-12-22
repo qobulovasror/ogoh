@@ -7,7 +7,7 @@ import asyncio
 from datetime import UTC, datetime
 from html import escape
 
-from aiogram import F, Router
+from aiogram import Bot, F, Router
 from aiogram.filters import Command, CommandObject
 from aiogram.types import CallbackQuery, Message
 from sqlalchemy import select
@@ -25,7 +25,7 @@ from ogoh.db.models import Watch
 from ogoh.db.session import session_scope
 from ogoh.watches import ai
 from ogoh.watches.model import VERDICT, fprice, short
-from ogoh.watches.runner import history, vote, watch_rows
+from ogoh.watches.runner import history, run_watch, vote, watch_rows
 
 watch_router = Router()
 
@@ -115,7 +115,7 @@ async def handle_wtest(message: Message, command: CommandObject) -> None:
 
 
 @watch_router.callback_query(F.data.startswith(f"{WATCH_PREFIX}:"))
-async def handle_watch_button(callback: CallbackQuery) -> None:
+async def handle_watch_button(callback: CallbackQuery, bot: Bot | None = None) -> None:
     parts = (callback.data or "").split(":")
     try:
         act, watch_id = parts[1], int(parts[2])
@@ -125,7 +125,7 @@ async def handle_watch_button(callback: CallbackQuery) -> None:
         await callback.answer()
         return
 
-    note, reply = None, None
+    note, reply, run_now = None, None, False
     with session_scope() as session:
         w = session.get(Watch, watch_id)
         if w is None:
@@ -134,17 +134,19 @@ async def handle_watch_button(callback: CallbackQuery) -> None:
             item = vote(session, watch_id, arg, 1 if act == "u" else -1)
             note = "topilmadi" if item is None else ("👍" if act == "u" else "👎") + " saqlandi"
         elif act in ("p", "r"):
-            w.enabled = act == "r"
+            w.enabled = run_now = act == "r"
             if w.enabled:
                 w.next_run_at = datetime.now(UTC)
             note = "▶️ yoqildi" if w.enabled else "⏸ to'xtatildi"
         elif act == "c":
-            if w.enabled:
-                w.next_run_at = datetime.now(UTC)
-            note = "🔍 1 daqiqa ichida tekshiriladi" if w.enabled else "⏸ avval yoqing"
+            run_now = w.enabled
+            note = "🔍 tekshirilmoqda" if w.enabled else "⏸ avval yoqing"
         elif act == "h":
             reply = history_view(session, w, offset)
 
     if reply and isinstance(callback.message, Message):
         await callback.message.answer(reply[0], reply_markup=reply[1])
     await callback.answer(note)
+    if run_now:
+        # Same process as the job, so no waiting for the next minute (as in Tracker).
+        await run_watch(bot, watch_id)

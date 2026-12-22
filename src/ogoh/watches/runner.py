@@ -167,7 +167,21 @@ async def run_due(bot: Bot | None) -> None:
             log.exception("watch %d failed", watch_id)
 
 
+# One event loop, so a set is enough: the job and a 🔍 button never check one watch at once.
+_running: set[int] = set()
+
+
 async def run_watch(bot: Bot | None, watch_id: int) -> None:
+    if watch_id in _running:
+        return
+    _running.add(watch_id)
+    try:
+        await _run_watch(bot, watch_id)
+    finally:
+        _running.discard(watch_id)
+
+
+async def _run_watch(bot: Bot | None, watch_id: int) -> None:
     now = datetime.now(UTC)
     with session_scope() as session:
         watch = session.get(Watch, watch_id)

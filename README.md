@@ -12,7 +12,7 @@ Multi-user ishlaydi. 12 ta manba → dedupe → to'liq matn → Gemini saralash 
 kunlik chuqur tahlil → har bir foydalanuvchiga o'z mavzulari bo'yicha digest.
 Yoniga: interaktiv `/ask` agenti (korpus + veb qidiruv) va admin panel.
 
-214 ta test, `uv run pytest`.
+262 ta test, `uv run pytest`.
 
 ## Ishga tushirish
 
@@ -184,7 +184,7 @@ ai.models = ["gemini/gemini-3.1-flash-lite", "groq/llama-3.3-70b-versatile"]  # 
 - Birinchi tekshiruv **baseline**: mavjudlari saqlanadi, xabar yuborilmaydi.
   `url`/`params`/`source` o'zgarsa, qayta baseline.
 - Ketma-ket 3 xato → ⚠️ bir marta, tiklanganda ✅.
-- Bot har daqiqa vaqti kelgan watch'larni tekshiradi; paneldagi 🔍 shu daqiqada bajariladi.
+- Bot har daqiqa vaqti kelgan watch'larni tekshiradi. Botdagi 🔍/▶️ darhol, paneldagi 🔍 shu daqiqada bajariladi.
 - **AI** (`ai.prompt` bo'lsa): qoidadan o'tganlar 10 tadan bitta chaqiruvda baholanadi → ✅/❓ xabar,
   ❌ faqat tarixda. Zanjirdagi model xato qilsa, keyingisi. AI 3 marta javob bermasa, element ❓ bilan
   AI'siz yuboriladi. Kunlik chaqiruv limiti `WATCH_AI_DAILY_LIMIT` (Gemini kvotasi yangiliklar bilan umumiy).
@@ -243,7 +243,7 @@ worker.py    davriy vazifa: pipeline + yetkazish
 watches/     watch'lar: config, qoidalar, manbalar (olx, rss), runner, ogoh-watch
 db/          SQLAlchemy modellar
 migrations/  alembic
-tests/       214 test
+tests/       262 test
 ```
 
 Ikkita bosqich e'tiborga loyiq — ikkalasi ham "jimgina yo'qotish" muammosini yopadi:

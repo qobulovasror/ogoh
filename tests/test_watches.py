@@ -331,6 +331,25 @@ async def test_watches_history_and_buttons(session, admin_bot, now):
     await watch_handlers.handle_watch_button(StubCallback(data="w:bad", from_user=StubUser(id=ADMIN)))
 
 
+async def test_check_button_runs_now_but_never_twice_at_once(session, job, admin_bot):
+    watch = _watch(session)
+    job["items"] = [RawWatchItem("a", "A")]
+    check = StubCallback(data=f"w:c:{watch.id}", from_user=StubUser(id=ADMIN))
+
+    runner._running.add(watch.id)  # the minute job is already on it
+    try:
+        await watch_handlers.handle_watch_button(check, FakeBot())
+    finally:
+        runner._running.discard(watch.id)
+    session.expire_all()
+    assert session.get(Watch, watch.id).last_run is None
+
+    await watch_handlers.handle_watch_button(check, FakeBot())
+    session.expire_all()
+    assert check.answered == ["🔍 tekshirilmoqda"] * 2
+    assert session.get(Watch, watch.id).baseline_done
+
+
 async def test_stats_shows_watches_to_the_admin_only(session, admin_bot):
     _watch(session)
     admin = StubMessage(from_user=StubUser(id=ADMIN))
@@ -390,7 +409,9 @@ def test_panel_history_escapes_what_the_site_sent(session, panel, now):
         "x", "<script>alert(1)</script>", url="javascript:alert(1)", images=["javascript:y"])], now)
     session.commit()
 
-    page = panel.get(f"/watches/history?watch={watch.id}").text
+    response = panel.get(f"/watches/history?watch={watch.id}")
+    page = response.text
+    assert "default-src 'none'" in response.headers["content-security-policy"]
     assert "<script>alert" not in page and "&lt;script&gt;" in page
     assert "javascript:" not in page and "referrerpolicy='no-referrer'" in page
 

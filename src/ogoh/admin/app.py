@@ -51,12 +51,21 @@ _DIGEST_MODES = ("instant", "daily", "weekly", "off")
 _IN_CODE = frozenset(fetcher.name for fetcher in FETCHERS)
 _LANGS = ("uz", "en")
 _HISTORY_PAGE = 30
+# From Tracker: watch pages show third-party text, so no script runs even if escaping slips.
+_CSP = ("default-src 'none'; img-src http: https:; style-src 'unsafe-inline'; "
+        "form-action 'self'; frame-ancestors 'none'; base-uri 'none'")
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
     settings = settings or get_settings()
     app = FastAPI(title="Ogoh admin")
     app.add_middleware(SessionMiddleware, secret_key=session_secret(settings), same_site="lax")
+
+    @app.middleware("http")
+    async def csp(request: Request, call_next):
+        response = await call_next(request)
+        response.headers["Content-Security-Policy"] = _CSP
+        return response
 
     def _guarded(request: Request) -> RedirectResponse | None:
         if not request.session.get(SESSION_KEY):

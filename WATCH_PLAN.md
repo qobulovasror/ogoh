@@ -7,7 +7,8 @@
 
 **Qaror (2026-11-23):** alohida loyiha bo'lgan Tracker (`~/Desktop/explore/new/tracker`) Ogoh ichiga
 **`watches` moduli** bo'lib kiradi va **VPS'da** ishlaydi. Ogoh'ning yangiliklar qismi o'zgarmaydi.
-Tracker reposi arxiv bo'lib qoladi: undagi Bosqich 1 kodi va tadqiqot shu reja uchun manba.
+**2026-12-22:** Tracker to'liq ko'chirildi va o'chirildi. Uning rejasi va tadqiqoti [TRACKER_PLAN.md](TRACKER_PLAN.md) da:
+bu fayldagi "Tracker §N" havolalari o'sha faylga ishora qiladi.
 
 ---
 
@@ -65,6 +66,7 @@ Watch = Manba + (ixtiyoriy) Ajratish + Qoidalar + (ixtiyoriy) AI + Rejim + Xabar
 | launchd, `install`, Desktop (TCC) tekshiruvi, port orqali bitta nusxa qulfi | **Tashlanadi** | VPS'da Docker `restart` bor |
 | `kv.owner` (birinchi `/start`) | **Tashlanadi** | egasi = `ADMIN_TELEGRAM_ID` |
 | `settings.toml`, stdlib `http.server` panel, stdlib bot | **Tashlanadi** | `.env`/`Settings`, FastAPI, aiogram |
+| Botdagi 🔍/▶️ darhol tekshiradi, panelda CSP sarlavhasi, bot buyruqlari menyusi (`setMyCommands`) | **Tracker'dan ko'chirildi** (2026-12-22) | panel boshqa jarayonda, uning 🔍 si 1 daqiqa ichida |
 
 ---
 
@@ -172,7 +174,8 @@ watch_items(watch_id FK, key, title, text, url, price, currency, images JSON, st
 
 - Job `watches` har 60 s: `enabled AND next_run_at <= now` bo'lgan watch'lar **ketma-ket** tekshiriladi.
   Tarmoq so'rovlari `asyncio.to_thread` da.
-- Tekshiruvdan keyin `next_run_at = now + every`. Panel va 🔍 tugmasi `next_run_at = now` yozadi.
+- Tekshiruvdan keyin `next_run_at = now + every`. Panel 🔍 si `next_run_at = now` yozadi. Botdagi 🔍/▶️ watch'ni
+  darhol tekshiradi (bir jarayon); bitta watch bir vaqtda ikki marta tekshirilmaydi.
 - Saytlarga hurmat: manba bo'yicha eng kichik interval (OLX ≥ 10 daq). So'rov timeout'i va o'lcham
   chegarasi Ogoh `extract` dagi kabi (osilib qolgan so'rov job'ni to'xtatmasin).
 
@@ -373,5 +376,5 @@ mumkin (bir xil yangi item'lar ikki marta yoziladi va biri `UNIQUE` xatosi bilan
 
 ## 15. Manbalar (tadqiqot)
 
-Tracker `PLAN.md` §17 (2026-11-22): Gemini va OpenRouter limitlari, narxlar, structured output
+[TRACKER_PLAN.md](TRACKER_PLAN.md) §17 (2026-11-22): Gemini va OpenRouter limitlari, narxlar, structured output
 turli provayderlarda, Telethon xavfsizligi, changedetection.io va o'xshash dasturlar.
