@@ -12,7 +12,7 @@ Multi-user ishlaydi. 12 ta manba → dedupe → to'liq matn → Gemini saralash 
 kunlik chuqur tahlil → har bir foydalanuvchiga o'z mavzulari bo'yicha digest.
 Yoniga: interaktiv `/ask` agenti (korpus + veb qidiruv) va admin panel.
 
-262 ta test, `uv run pytest`.
+270 ta test, `uv run pytest`.
 
 ## Ishga tushirish
 
@@ -163,9 +163,10 @@ sessiya. Bot va pipeline bilan bir xil DB ga yozadi.
 
 ## Watch'lar
 
-Admin istalgan manbani kuzatadi: OLX e'lonlari yoki RSS. Qoidaga (va berilsa AI'ga) mos
-yangi element chiqsa, botga alohida xabar keladi. Faqat `ADMIN_TELEGRAM_ID` uchun. Reja va
-keyingi bosqichlar (Telegram kanallar, istalgan sahifa): [WATCH_PLAN.md](WATCH_PLAN.md).
+Admin istalgan manbani kuzatadi: OLX e'lonlari, RSS, ochiq Telegram kanallar, istalgan JSON API
+yoki sahifa. Qoidaga (va berilsa AI'ga) mos yangi element chiqsa yoki holati o'zgarsa, botga alohida
+xabar keladi. Faqat `ADMIN_TELEGRAM_ID` uchun. Reja: [WATCH_PLAN.md](WATCH_PLAN.md). Har manba
+uchun namuna panelda (`/watches/new`).
 
 ```toml
 name = "macbook"
@@ -182,7 +183,11 @@ ai.models = ["gemini/gemini-3.1-flash-lite", "groq/llama-3.3-70b-versatile"]  # 
 ```
 
 - Birinchi tekshiruv **baseline**: mavjudlari saqlanadi, xabar yuborilmaydi.
-  `url`/`params`/`source` o'zgarsa, qayta baseline.
+  Qidiruv (`source`, `url`, `params`, `channels`, `fields`, `scope`, ...) o'zgarsa, qayta baseline.
+- Manbalar: `olx`, `rss`, `telegram` (`channels`, t.me/s orqali, loginsiz), `http_json` (`url`, `method`,
+  `body`, `items`, `fields`), `web` (`mode = "new"`: `scope` ichidagi yangi havolalar; `"change"`: sahifa matni).
+- `mode = "change"`: element `state` i o'zgarsa yana baholanadi va xabar keladi (`🔄 eski → yangi`),
+  baseline yo'q. `state_min = 1` — bo'sh joy 0 bo'lgan reyslar jim.
 - Ketma-ket 3 xato → ⚠️ bir marta, tiklanganda ✅.
 - Bot har daqiqa vaqti kelgan watch'larni tekshiradi. Botdagi 🔍/▶️ darhol, paneldagi 🔍 shu daqiqada bajariladi.
 - **AI** (`ai.prompt` bo'lsa): qoidadan o'tganlar 10 tadan bitta chaqiruvda baholanadi → ✅/❓ xabar,
@@ -240,10 +245,10 @@ bot/         aiogram handlerlar, agent handlerlar, klaviaturalar
 admin/       FastAPI veb panel (auth, route, html)
 notify/      Telegram yetkazish
 worker.py    davriy vazifa: pipeline + yetkazish
-watches/     watch'lar: config, qoidalar, manbalar (olx, rss), runner, ogoh-watch
+watches/     watch'lar: config, qoidalar, manbalar (olx, rss, telegram, http_json, web), runner, ogoh-watch
 db/          SQLAlchemy modellar
 migrations/  alembic
-tests/       262 test
+tests/       270 test
 ```
 
 Ikkita bosqich e'tiborga loyiq — ikkalasi ham "jimgina yo'qotish" muammosini yopadi:

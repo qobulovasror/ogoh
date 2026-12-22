@@ -19,7 +19,16 @@ from ogoh.config import get_settings
 from ogoh.db.models import Watch, WatchItem
 from ogoh.db.session import session_scope
 from ogoh.watches import ai
-from ogoh.watches.model import VERDICT, RawWatchItem, every_s, fprice, short, validate
+from ogoh.watches.model import (
+    SEARCH_KEYS,
+    VERDICT,
+    RawWatchItem,
+    every_s,
+    fprice,
+    short,
+    state_line,
+    validate,
+)
 from ogoh.watches.rules import check_rules
 from ogoh.watches.sources import SOURCES
 
@@ -45,7 +54,7 @@ def save_watch(session: Session, cfg: dict, watch: Watch | None = None) -> Watch
         watch = Watch(name=cfg["name"], config=cfg, created_at=now)
         session.add(watch)
     else:
-        if any(watch.config.get(k) != cfg.get(k) for k in ("source", "url", "params")):
+        if any(watch.config.get(k) != cfg.get(k) for k in SEARCH_KEYS):
             watch.baseline_done = False
             # Unsent matches of the old search are dropped, not sent after the change.
             session.execute(
@@ -115,23 +124,45 @@ def history(
 
 
 def process(session: Session, watch: Watch, items: list[RawWatchItem], now: datetime) -> int:
-    """Stores what is new and returns how many. The first run is the baseline: stored, never sent."""
-    known = set(session.scalars(select(WatchItem.key).where(WatchItem.watch_id == watch.id)))
-    baseline = not watch.baseline_done
+    """Stores what is new (or, in change mode, changed) and returns how many.
+
+    The first run of a "new" watch is the baseline: stored, never sent. "change" has none,
+    so a ticket that is already there is reported at once.
+    """
+    change = watch.config.get("mode") == "change"
+    known = dict(session.execute(
+        select(WatchItem.key, WatchItem.state).where(WatchItem.watch_id == watch.id)
+    ).all())
+    baseline = not watch.baseline_done and not change
     pass_verdict = "pending" if watch.config.get("ai") else "yes"
-    seen, new = [], 0
+    seen, new, fetched = [], 0, set()
     for it in items:
-        if it.key in known:
+        state = it.state or None
+        if it.key in fetched:
+            continue  # the same element twice in one fetch: the first one counts
+        fetched.add(it.key)
+        if it.key in known and not (change and known[it.key] != state):
             seen.append(it.key)
             continue
-        known.add(it.key)
         reason = "" if baseline else check_rules(watch.config, it)
-        session.add(WatchItem(
-            watch_id=watch.id, key=it.key, title=it.title, text=it.text or None, url=it.url or None,
-            price=it.price, currency=it.currency, images=it.images, state=it.state or None,
-            first_seen=now, last_seen=now, reason=reason or None,
-            verdict="baseline" if baseline else ("rule" if reason else pass_verdict),
-        ))
+        verdict = "baseline" if baseline else ("rule" if reason else pass_verdict)
+        if it.key in known:
+            # Changed: judged and sent again, with the old state kept for the message.
+            row = session.get(WatchItem, (watch.id, it.key))
+            row.prev_state, row.state = row.state, state
+            row.title, row.text, row.url = it.title, it.text or None, it.url or None
+            row.price, row.currency, row.images = it.price, it.currency, it.images
+            # A change counts as a new sighting, so it sorts to the top of the history.
+            row.first_seen = row.last_seen = now
+            row.verdict, row.reason = verdict, reason or None
+            row.model = row.prompt_hash = row.notified_at = row.vote = None
+            row.ai_tries = 0
+        else:
+            session.add(WatchItem(
+                watch_id=watch.id, key=it.key, title=it.title, text=it.text or None, url=it.url or None,
+                price=it.price, currency=it.currency, images=it.images, state=state,
+                first_seen=now, last_seen=now, reason=reason or None, verdict=verdict,
+            ))
         new += 1
     if seen:
         session.execute(
@@ -295,6 +326,8 @@ def item_text(watch: Watch, r: WatchItem) -> str:
     ]
     if r.text:
         lines.append(escape(short(r.text, 300)))
+    if state := state_line(r.prev_state, r.state):
+        lines.append(escape(state))
     if r.reason:
         lines.append("💬 " + escape(r.reason))
     if r.url:

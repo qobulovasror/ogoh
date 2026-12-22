@@ -2,7 +2,8 @@
 
 > Holat: **W1 tugadi** (branch `w1-watches`, commit `1859470`). W0 (VPS) va 24 soatlik sinov keyinga qoldirildi
 > (2026-11-29 qarori). **W2 kodi yozildi** (branch `w2-watch-ai`): 260 test o'tdi, `alembic check` toza. Haqiqiy
-> modellar bilan sinalmagan. 2026-11-29.
+> modellar bilan sinalmagan. 2026-11-29. **W3 kodi yozildi** (branch `w3-watch-sources`, 2026-12-22): `telegram`,
+> `http_json`, `web`, `change` rejimi; 270 test o'tdi. Tafsilot va qilinmaganlari §12 W3 da.
 > ✅ = amalda tekshirilgan, ❓ = hali tekshirilmagan, 🔎 = internetdan o'rganilgan.
 
 **Qaror (2026-11-23):** alohida loyiha bo'lgan Tracker (`~/Desktop/explore/new/tracker`) Ogoh ichiga
@@ -116,7 +117,7 @@ watch_items(watch_id FK, key, title, text, url, price, currency, images JSON, st
             PRIMARY KEY(watch_id, key))
 -- verdict: baseline | rule | yes | maybe | no | pending
 -- W2: watch_ai_usage(day, model, calls, in_tokens, out_tokens, cost_usd, PK(day, model))
--- W3: watch_page_hashes(watch_id, hash, at)
+-- W3: watch_page_hashes kerak bo'lmadi: sahifa matni watch_items.state da, o'zgarmasa AI chaqirilmaydi
 ```
 
 - Jadval nomi `watch_items`: Ogoh'da `items` jadvali bor (yangiliklar).
@@ -231,14 +232,15 @@ judge_watch(prompt: str, items: list[WatchInput]) -> list[WatchVerdict]   # inde
 |---|---|---|---|
 | `olx` | `https://{host}/api/v1/offers/` (Tracker §4.1): URL'dan parametr, `top_ad` tashlanadi, 1-sahifa (50 ta), narx $/so'm | W1 | ❓ IP to'silishi mumkin (W0'da tekshiriladi) |
 | `rss` | Ogoh `RssSource`, elementlar `WatchItem` ga aylantiriladi | W1 | ✅ |
-| `telegram` (ochiq) | `https://t.me/s/<kanal>`: `data-post` id, matn, `telesco.pe` rasmlar | W3 | ✅ |
-| `http_json` | `url`, `method`, `headers`, `body` shablon bilan, `items`, `fields` | W3 | ❓ saytga bog'liq |
-| `web` | httpx + trafilatura (Ogoh `extract`), `scope`/`ignore`, hash o'zgarmasa AI chaqirilmaydi, AI elementlarga ajratadi | W3 | ✅ |
+| `telegram` (ochiq) | `https://t.me/s/<kanal>`: `data-post` id, matn, `telesco.pe` rasmlar | W3 | ✅ (2026-12-22, Mac'dan) |
+| `http_json` | `url`, `method`, `headers`, `body` (shablonsiz), `items`, `fields` | W3 | ❓ saytga bog'liq |
+| `web` | httpx + lxml, `scope` (XPath)/`ignore` (regex). `new`: havolalar element; `change`: sahifa matni = `state` | W3 | ✅ (2026-12-22, Mac'dan) |
 | `web` + `fetch="browser"` | Playwright, login holati (`storage_state`) | W4 | ⚠️ §10 |
 | `telegram` (yopiq) | Telethon, sizning akkauntingiz | W4 | ⚠️ §10 |
 
-Bilet saytlari (Tracker §4.6): avtoticket.uz ichki API (`/api/api-trips` va boshqalar) `http_json` bilan
-sinaladi. railway (eticket) avval `http_json` + CSRF, bo'lmasa brauzer; har so'rovda captcha bo'lsa,
+Bilet saytlari (Tracker §4.6): avtoticket.uz ichki API `wapi.avtoticket.uz` da (`POST /api/api-trips`,
+`{date, from, to, days}`, stansiya kodlari `/api/api-locations/`). 2026-12-22: begona `Origin` ga `403
+Access denied: origin is not allowed`. `Origin` soxtalashtirilmaydi (§0), shuning uchun `http_json` bilan ishlamaydi. railway (eticket) avval `http_json` + CSRF, bo'lmasa brauzer; har so'rovda captcha bo'lsa,
 avtomatlashtirilmaydi.
 
 ---
@@ -270,7 +272,7 @@ src/ogoh/watches/
   model.py        # WatchItem, validate, every, to_toml          (tracker.py dan)
   rules.py        # check_rules, price_in                        (tracker.py dan)
   runner.py       # process (baseline/qayta-baseline), run_watch, run_due (job)
-  sources.py      # olx, rss; W3: telegram, http_json, web; W4: browser, tg_private
+  sources.py      # olx, rss, telegram, http_json, web; W4: browser, tg_private
   cli.py          # ogoh-watch import FILE | export [FILE] | run NAME | telegram-login (W4)
 src/ogoh/bot/watch_handlers.py   # watch_router: /watches, /history, tugmalar, send_item
 src/ogoh/admin/app.py            # /watches sahifalari (+ html.py _NAV)
@@ -280,8 +282,8 @@ src/ogoh/migrations/versions/    # add_watches
 tests/test_watch_*.py            # test_tracker.py dan ko'chirilgan + yangilari
 ```
 
-Yangi bog'liqliklar: W1 da **yo'q**. W2: `anthropic` (ixtiyoriy). W3: CSS `scope` uchun `cssselect`
-(lxml trafilatura bilan allaqachon bor). W4: `playwright`, `telethon` (ixtiyoriy).
+Yangi bog'liqliklar: W1 da **yo'q**. W2: `anthropic` (ixtiyoriy). W3: **yo'q** — `scope` XPath, lxml
+trafilatura bilan allaqachon bor (CSS uchun `cssselect` kerak bo'lardi). W4: `playwright`, `telethon` (ixtiyoriy).
 
 ---
 
@@ -328,11 +330,17 @@ holati §14 da.
   oshirib yubormaydi.
 
 ### W3 — Universal manbalar
-- `telegram` (ochiq), `http_json`, `web` (`fetch="http"`, hash, `scope`/`ignore`, AI bilan ajratish).
-- `change` rejimi (eski → yangi holat xabarda va tarixda).
-- Panelda har manba turi uchun TOML namunasi. avtoticket.uz `http_json` bilan sinaladi.
-- **Tayyor mezoni:** kod yozmasdan, faqat config bilan 3 xil sohada watch ishlaydi (Telegram kanal,
-  avtobus bileti, yangiliklar sahifasi).
+- [x] `telegram` (ochiq): `channels`, t.me/s, post yo'q bo'lsa xato (kanal yopiq yoki nomi xato).
+- [x] `http_json`: `url`, `method` (GET/POST), `headers`, `body` (JSON), `items` va `fields` (`a.b.0` yo'llar).
+- [x] `web`: `scope` (XPath), `ignore` (regex), script/style tashlanadi. `new` — havolalar, `change` — matn.
+- [x] `change` rejimi: `state` o'zgarsa qayta qoida/AI va xabar (`🔄 eski → yangi`, sahifada qo'shilgan
+      qatorlar), tarixda ham. Baseline yo'q. `state_min` qoidasi. Qoidalar `state` ichidan ham qidiradi.
+- [x] Panelda har manba uchun TOML namunasi, kalitlar ro'yxati.
+- **Qilinmadi (keyin, kerak bo'lsa):** `web` da AI bilan elementlarga ajratish (`extract`) — havolalar
+  yangiliklar va ro'yxatlarga yetadi; `http_json` da `{date}` shablon va `vars`; `change` da har o'zgarish
+  tarixi (bitta qator: oxirgi `prev_state → state`); avtoticket.uz (yuqorida, `Origin` 403).
+- **Tayyor mezoni:** Telegram kanal va sahifa haqiqiy saytda sinaldi (Mac'dan, 2026-12-22). Avtobus bileti
+  sinalmadi: avtoticket API'si yopiq, boshqa ochiq bilet API'si topilsa sinaladi. VPS'da 24 soat — W0 bilan.
 
 ### W4 — Brauzer va yopiq manbalar
 - `fetch="browser"` (Playwright, ixtiyoriy obraz), yopiq kanallar (Telethon, `telegram-login`), railway.

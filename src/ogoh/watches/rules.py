@@ -10,7 +10,7 @@ def price_in(it: RawWatchItem, currency: str | None) -> float | None:
 
 
 def check_rules(cfg: dict, it: RawWatchItem) -> str:
-    text = f"{it.title}\n{it.text}".lower()
+    text = f"{it.title}\n{it.text}\n{it.state}".lower()
     if (ws := cfg.get("include_all")) and (miss := [w for w in ws if w.lower() not in text]):
         return f"yo'q: {', '.join(miss)}"
     if (ws := cfg.get("include_any")) and not any(w.lower() in text for w in ws):
@@ -24,4 +24,12 @@ def check_rules(cfg: dict, it: RawWatchItem) -> str:
             return f"narx {p:,.0f} < {cfg['price_min']:,}"
         if "price_max" in cfg and p > cfg["price_max"]:
             return f"narx {p:,.0f} > {cfg['price_max']:,}"
+    if "state_min" in cfg:
+        # Like the price: a state that isn't a number passes.
+        try:
+            n = float(it.state.replace(" ", ""))
+        except ValueError:
+            return ""
+        if n < cfg["state_min"]:
+            return f"holat {it.state} < {cfg['state_min']:g}"
     return ""
