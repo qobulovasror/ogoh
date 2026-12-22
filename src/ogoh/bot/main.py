@@ -8,6 +8,7 @@ yet at the cost of a queue and a deployment.
 import asyncio
 import logging
 import sys
+from collections.abc import Iterable
 
 from aiogram import Bot, Dispatcher
 from aiogram.client.default import DefaultBotProperties
@@ -16,13 +17,15 @@ from aiogram.fsm.storage.base import BaseStorage
 from aiogram.fsm.storage.memory import MemoryStorage
 from aiogram.types import BotCommand, BotCommandScopeChat
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
+from sqlalchemy import select
 
 from ogoh import logsetup
 from ogoh.bot.agent_handlers import agent_router
 from ogoh.bot.handlers import router
 from ogoh.bot.watch_handlers import watch_router
 from ogoh.config import Settings, get_settings
-from ogoh.db.session import init_db
+from ogoh.db.models import User
+from ogoh.db.session import init_db, session_scope
 from ogoh.watches.runner import run_due
 from ogoh.worker import deliver_due_digests, run_pipeline
 
@@ -30,24 +33,20 @@ log = logging.getLogger("ogoh.bot")
 
 _INTERVAL_MINUTES = 20
 
-# Telegram's "/" menu (as Tracker set it). Admin commands show only in the admin's chat.
+# Telegram's "/" menu: the few commands everyone needs. /keywords, /zone, /level and
+# /lang still work and are listed in /settings.
 _COMMANDS = [
     ("topics", "mavzu tanlash"),
-    ("keywords", "erkin kalit so'zlar"),
     ("freq", "darhol / kunlik / haftalik / o'chirilgan"),
     ("time", "kunlik yig'ma soati"),
-    ("zone", "vaqt mintaqasi"),
-    ("level", "muhimlik chegarasi"),
-    ("lang", "xulosalar tili"),
     ("settings", "hamma sozlama bir ekranda"),
     ("preview", "hozir nima borligini ko'rish"),
+    ("stop", "obunani bekor qilish"),
+]
+_ASK_COMMANDS = [("ask", "qidiruv agenti bilan suhbat")]
+_ADMIN_COMMANDS = [
     ("sources", "manba sog'ligi"),
     ("stats", "umumiy holat"),
-    ("pause", "vaqtincha to'xtatish"),
-    ("stop", "obunani bekor qilish"),
-    ("ask", "qidiruv agenti bilan suhbat"),
-]
-_ADMIN_COMMANDS = [
     ("watches", "watch'lar va tugmalar"),
     ("history", "watch topganlari va rad etilganlari"),
     ("wtest", "modellarni solishtirish"),
@@ -55,19 +54,55 @@ _ADMIN_COMMANDS = [
 ]
 
 
-async def set_commands(bot: Bot, admin_id: int) -> None:
-    """Never raises: a missing menu must not keep the bot from starting."""
+async def set_commands(bot: Bot, admin_id: int, users: Iterable[tuple[int, bool]] = ()) -> None:
+    """Default menu, then each known chat's own: /ask if enabled, admin extras for the admin.
+
+    `users` is (telegram_id, agent_enabled). Never raises: a missing menu must not
+    keep the bot from starting.
+    """
     def menu(pairs):
         return [BotCommand(command=c, description=d) for c, d in pairs]
 
+    chats = dict(users)
+    if admin_id:
+        chats.setdefault(admin_id, False)
     try:
         await bot.set_my_commands(menu(_COMMANDS))
-        if admin_id:
-            await bot.set_my_commands(
-                menu(_COMMANDS + _ADMIN_COMMANDS), scope=BotCommandScopeChat(chat_id=admin_id)
-            )
     except Exception:
         log.warning("bot command menu not set", exc_info=True)
+        return
+    # One call per user at startup: fine for a circle of friends, not for thousands.
+    for chat, ask in chats.items():
+        pairs = _COMMANDS + (_ASK_COMMANDS if ask else []) + (
+            _ADMIN_COMMANDS if chat == admin_id else []
+        )
+        try:
+            await bot.set_my_commands(menu(pairs), scope=BotCommandScopeChat(chat_id=chat))
+        except Exception:
+            log.warning("menu not set for chat %d", chat, exc_info=True)
+
+
+# Pipeline runs in a row that went wrong; the admin hears once, and again on recovery.
+_ALERT_AFTER = 3
+_failures = 0
+
+
+async def report_health(bot: Bot, ok: bool) -> None:
+    global _failures
+    was, _failures = _failures, (0 if ok else _failures + 1)
+    admin = get_settings().admin_telegram_id
+    if _failures == _ALERT_AFTER:
+        text = (f"⚠️ Yangiliklar pipeline'i ketma-ket {_ALERT_AFTER} marta ishlamadi "
+                "(xato yoki AI javob bermadi). Logni tekshiring.")
+    elif ok and was >= _ALERT_AFTER:
+        text = "✅ Yangiliklar pipeline'i yana ishlayapti."
+    else:
+        return
+    if admin:
+        try:
+            await bot.send_message(admin, text)
+        except Exception:
+            log.warning("health alert not sent", exc_info=True)
 
 
 def build_storage(settings: Settings) -> BaseStorage:
@@ -98,10 +133,15 @@ async def _tick(bot: Bot) -> None:
     #
     # Swallowing at all, in both: a raising job gets dropped by APScheduler, so
     # letting one through would end the bot's news for good.
+    ok, busy = True, False
     try:
-        await asyncio.to_thread(run_pipeline)
+        stats = await asyncio.to_thread(run_pipeline)
+        busy = stats.busy
+        # Every LLM batch failed: quota or key trouble that raises nothing.
+        ok = not (stats.skipped and not stats.enriched)
     except Exception:
         log.exception("pipeline failed")
+        ok = False
 
     try:
         sent = await deliver_due_digests(bot)
@@ -109,6 +149,10 @@ async def _tick(bot: Bot) -> None:
             log.info("delivered %d digests", sent)
     except Exception:
         log.exception("delivery failed")
+        ok = False
+
+    if not (busy and ok):  # someone else's run is no news about ours
+        await report_health(bot, ok)
 
 
 async def _run() -> int:
@@ -123,7 +167,9 @@ async def _run() -> int:
         settings.telegram_bot_token,
         default=DefaultBotProperties(parse_mode=ParseMode.HTML),
     )
-    await set_commands(bot, settings.admin_telegram_id)
+    with session_scope() as session:
+        users = [(u.telegram_id, u.agent_enabled) for u in session.scalars(select(User))]
+    await set_commands(bot, settings.admin_telegram_id, users)
     # Memory by default, Redis if REDIS_URL is set — the latter keeps an open
     # /ask conversation alive across a restart. Either way a dropped one is
     # recoverable by asking again.

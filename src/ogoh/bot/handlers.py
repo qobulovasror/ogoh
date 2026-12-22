@@ -64,30 +64,27 @@ router = Router()
 _WELCOME = (
     "Salom! Men <b>Ogoh</b>man.\n\n"
     "AI olamidagi yangiliklarni kuzataman — yangi modellar, narx va limit "
-    "o'zgarishlari, API yangiliklari — va faqat senga keragini yuboraman.\n\n"
-    "<b>/topics</b> — qaysi mavzular qiziq\n"
-    "<b>/keywords</b> — erkin kalit so'zlar\n"
-    "<b>/freq</b> — qanchalik tez-tez xabar berish\n"
-    "<b>/time</b> — kunlik yig'ma soati\n"
-    "<b>/zone</b> — vaqt mintaqang\n"
-    "<b>/level</b> — muhimlik chegarasi\n"
-    "<b>/preview</b> — hozir nima bor, ko'rib ol\n"
-    "<b>/lang</b> — xulosalar tili\n"
-    "<b>/settings</b> — hamma sozlama bir joyda\n"
-    "<b>/pause</b> — vaqtincha to'xtatish\n"
-    "<b>/stop</b> — butunlay o'chirish\n\n"
-    "Hozircha barcha mavzular yoqilgan. <b>/topics</b> bilan toraytir."
+    "o'zgarishlari, API yangiliklari — va faqat senga keragini yuboraman.\n"
+    "Yig'ma: <b>{mode}</b>, soat <b>{hour:02d}:00</b> ({zone}).\n\n"
+    "Qaysi mavzular qiziq? Bosib tanla (hech biri tanlanmasa — hammasi), keyin "
+    "<b>Tayyor</b> — hozir nima borligini darrov ko'rsataman.\n\n"
+    "Boshqa sozlamalar: <b>/settings</b>"
 )
 
 
 @router.message(CommandStart())
 async def handle_start(message: Message) -> None:
+    """Welcome and the topic picker in one message; Tayyor then shows a preview."""
     if message.from_user is None:
         return
     with session_scope() as session:
         user = _get_or_create(session, message.from_user.id, message.from_user.username)
         user.is_active = True
-    await message.answer(_WELCOME)
+        text = _WELCOME.format(
+            mode=freq_label(user.digest_mode), hour=user.digest_hour, zone=user.timezone
+        )
+        selected = {topic.tag for topic in user.topics}
+    await message.answer(text, reply_markup=topics_keyboard(selected))
 
 
 @router.message(Command("topics"))
@@ -137,9 +134,10 @@ async def handle_done(callback: CallbackQuery) -> None:
         user = _get_or_create(session, callback.from_user.id, callback.from_user.username)
         count = len(user.topics)
     text = "Hammasi yoqilgan." if count == 0 else f"{count} ta mavzu tanlandi."
-    if isinstance(callback.message, Message):
-        await callback.message.edit_text(f"Saqlandi. {text}")
     await callback.answer()
+    if isinstance(callback.message, Message):
+        await callback.message.edit_text(f"Saqlandi. {text} Hozir bor yangiliklar:")
+        await _send_preview(callback.message, callback.from_user.id, callback.from_user.username)
 
 
 @router.message(Command("freq"))
@@ -180,8 +178,12 @@ async def handle_preview(message: Message) -> None:
     """
     if message.from_user is None:
         return
+    await _send_preview(message, message.from_user.id, message.from_user.username)
+
+
+async def _send_preview(message: Message, telegram_id: int, username: str | None) -> None:
     with session_scope() as session:
-        user = _get_or_create(session, message.from_user.id, message.from_user.username)
+        user = _get_or_create(session, telegram_id, username)
         entries = pending_for_user(session, user, limit=5)
         messages = render_telegram_messages(entries, lang=user.lang)
         keyboard = feedback_keyboard(entries)
@@ -608,16 +610,6 @@ async def handle_admin(message: Message) -> None:
         f"Admin panel kirish kodi: <code>{code}</code>\n"
         f"{_ADMIN_CODE_TTL_MINUTES} daqiqa amal qiladi."
     )
-
-
-@router.message(Command("pause"))
-async def handle_pause(message: Message) -> None:
-    if message.from_user is None:
-        return
-    with session_scope() as session:
-        user = _get_or_create(session, message.from_user.id, message.from_user.username)
-        user.digest_mode = "off"
-    await message.answer("To'xtatildi. <b>/freq</b> bilan qayta yoqasan.")
 
 
 @router.message(Command("stop"))

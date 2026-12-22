@@ -37,7 +37,7 @@ class Settings(BaseSettings):
     redis_url: str = ""
 
     enrich_batch_size: int = 20
-    min_importance: int = 5
+    min_importance: int = 6
     digest_limit: int = 10
 
     # Some feeds serve their whole archive — OpenAI's goes back to 2015 and ships
