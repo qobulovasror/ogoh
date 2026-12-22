@@ -4,14 +4,20 @@ import json
 import re
 from dataclasses import dataclass, field
 
+from lxml import etree
+
 VERDICT = {"yes": "✅", "maybe": "❓", "no": "❌", "rule": "🚫", "baseline": "⏺", "pending": "⏳"}
-KEYS = {"name", "source", "every", "mode", "icon", "url", "params",
-        "include_all", "include_any", "exclude_any", "price_min", "price_max", "currency", "ai"}
+# What defines the search: a change re-baselines (the rest only judges what was found).
+SEARCH_KEYS = {"source", "mode", "url", "params", "channels", "method", "headers", "body", "items",
+               "fields", "scope", "ignore"}
+KEYS = SEARCH_KEYS | {"name", "every", "icon", "include_all", "include_any", "exclude_any",
+                      "price_min", "price_max", "currency", "state_min", "ai"}
+FIELDS = {"id", "title", "text", "url", "price", "currency", "state", "image"}
 # `provider/model` prefixes for ai.models; watches.ai builds the providers.
 AI_PREFIXES = ("gemini", "groq", "openrouter", "deepseek", "mistral")
 
 # Per source: the shortest interval allowed, in seconds. Being polite to the site is the point.
-MIN_EVERY = {"olx": 600, "rss": 300}
+MIN_EVERY = {"olx": 600, "rss": 300, "telegram": 300, "http_json": 300, "web": 300}
 
 
 @dataclass
@@ -65,12 +71,12 @@ def validate(cfg: dict) -> dict:
         raise ValueError(f"source: {', '.join(MIN_EVERY)} dan biri")
     if every_s(cfg["every"]) < MIN_EVERY[src]:
         raise ValueError(f"every: {src} uchun eng kami {MIN_EVERY[src] // 60}m")
-    if cfg["mode"] != "new":
-        raise ValueError('mode: hozircha faqat "new" ("change" W3 da)')
+    if cfg["mode"] not in ("new", "change"):
+        raise ValueError('mode: "new" (yangi element) yoki "change" (holati o\'zgargan element)')
     for k in ("include_all", "include_any", "exclude_any"):
         if k in cfg and not (isinstance(cfg[k], list) and all(isinstance(x, str) for x in cfg[k])):
             raise ValueError(f'{k}: so\'zlar ro\'yxati bo\'lishi kerak, masalan ["a", "b"]')
-    for k in ("price_min", "price_max"):
+    for k in ("price_min", "price_max", "state_min"):
         if k in cfg and (isinstance(cfg[k], bool) or not isinstance(cfg[k], (int, float))):
             raise ValueError(f"{k}: son bo'lishi kerak")
     for k in ("icon", "url", "currency"):
@@ -87,9 +93,55 @@ def validate(cfg: dict) -> dict:
             raise ValueError("olx: url (olx.uz qidiruv sahifasi manzili) yoki params kerak")
         if cfg.get("url") and not re.match(r"https://(www\.|m\.)?olx\.[a-z.]+/", cfg["url"]):
             raise ValueError("url: https://www.olx.uz/... ko'rinishida bo'lishi kerak")
-    if src == "rss" and not str(cfg.get("url", "")).startswith(("http://", "https://")):
-        raise ValueError("rss: url (http(s):// bilan boshlanadigan RSS/Atom manzil) kerak")
+    if src in ("rss", "http_json", "web") and not str(cfg.get("url", "")).startswith(("http://", "https://")):
+        raise ValueError(f"{src}: url (http(s):// bilan boshlanadigan manzil) kerak")
+    if src == "telegram":
+        _validate_telegram(cfg)
+    if src == "http_json":
+        _validate_http_json(cfg)
+    if src == "web":
+        _validate_web(cfg)
     return cfg
+
+
+def _validate_telegram(cfg: dict) -> None:
+    chans = cfg.get("channels")
+    if not (isinstance(chans, list) and chans and all(isinstance(c, str) for c in chans)):
+        raise ValueError('telegram: channels = ["kanal_nomi", ...] kerak (ochiq kanallar)')
+    cfg["channels"] = [c.strip().removeprefix("https://t.me/").removeprefix("@") for c in chans]
+    if bad := [c for c in cfg["channels"] if not re.fullmatch(r"[A-Za-z][A-Za-z0-9_]{3,31}", c)]:
+        raise ValueError(f"channels: kanal nomi noto'g'ri: {', '.join(bad)}")
+
+
+def _validate_http_json(cfg: dict) -> None:
+    cfg["method"] = str(cfg.get("method", "GET")).upper()
+    if cfg["method"] not in ("GET", "POST"):
+        raise ValueError("method: GET yoki POST")
+    headers = cfg.get("headers", {})
+    if not (isinstance(headers, dict) and all(isinstance(v, str) for v in headers.values())):
+        raise ValueError('headers: jadval, masalan { Accept = "application/json" }')
+    if "body" in cfg and not isinstance(cfg["body"], (dict, list)):
+        raise ValueError("body: JSON qilib yuboriladigan jadval, masalan { date = \"2026-12-30\" }")
+    if not isinstance(cfg.get("items", ""), str):
+        raise ValueError('items: ro\'yxat turgan yo\'l, masalan "data.trips" (ildizning o\'zi bo\'lsa "")')
+    fields = cfg.get("fields")
+    if not (isinstance(fields, dict) and "id" in fields and all(isinstance(v, str) for v in fields.values())):
+        raise ValueError('fields: kamida id, masalan { id = "trip_id", title = "time", state = "seats" }')
+    if bad := set(fields) - FIELDS:
+        raise ValueError(f"fields: noma'lum maydon: {', '.join(sorted(bad))} ({', '.join(sorted(FIELDS))})")
+
+
+def _validate_web(cfg: dict) -> None:
+    for k in ("scope", "ignore"):
+        if k in cfg and not isinstance(cfg[k], str):
+            raise ValueError(f"{k}: matn bo'lishi kerak")
+    try:
+        if cfg.get("scope"):
+            etree.XPath(cfg["scope"])
+        if cfg.get("ignore"):
+            re.compile(cfg["ignore"])
+    except (etree.XPathSyntaxError, re.error) as exc:
+        raise ValueError(f"scope (XPath) yoki ignore (regex) noto'g'ri: {exc}") from exc
 
 
 # --- TOML writer: tomllib only reads, and a one-line "\n" prompt is painful to edit ---
@@ -142,3 +194,16 @@ def fprice(price: float | None, currency: str | None) -> str:
 def short(s: str | None, n: int) -> str:
     s = s or ""
     return s if len(s) <= n else s[:n].rstrip() + "…"
+
+
+def state_line(prev: str | None, state: str | None) -> str:
+    """The state for a message: "old → new", or the added lines when the state is a whole page."""
+    if not state:
+        return f"🔄 {short(prev, 100)} → —" if prev else ""
+    if prev is None:
+        return "📊 " + short(state, 200)
+    if "\n" in state or "\n" in prev:
+        old = set(prev.splitlines())
+        added = [line for line in state.splitlines() if line not in old]
+        return "➕ " + short("\n".join(added), 300) if added else "➖ faqat o'chirilgan qatorlar"
+    return f"🔄 {short(prev, 100)} → {short(state, 100)}"

@@ -1,4 +1,4 @@
-"""Watches (WATCH_PLAN.md W1, W2): config, rules, OLX parsing, the decision logic, the job, bot,
+"""Watches (WATCH_PLAN.md W1–W3): config, rules, source parsing, the decision logic, the job, bot,
 panel, and the AI step. No network: sources are lists, Telegram and the models are recording fakes.
 """
 
@@ -61,7 +61,7 @@ def test_validate():
     for extra, msg in [({"name": "Katta"}, "name"), ({"every": "5m"}, "eng kami"), ({"foo": 1}, "noma'lum"),
                        ({"url": None}, "olx"), ({"source": "xyz"}, "source"),
                        ({"exclude_any": "a"}, "exclude_any"), ({"price_max": "5"}, "price_max"),
-                       ({"url": "https://evil.com/"}, "url"), ({"mode": "change"}, "mode"),
+                       ({"url": "https://evil.com/"}, "url"), ({"mode": "both"}, "mode"),
                        ({"source": "rss", "url": "ftp://x"}, "rss")]:
         cfg = {k: v for k, v in {**base, **extra}.items() if v is not None}
         with pytest.raises(ValueError, match=msg):
@@ -603,3 +603,157 @@ async def test_comparing_models(session, admin_bot, panel, now, llms):
 
     page = panel.get("/watches/test", params={"watch": watch.id, "models": "gemini/a groq/b"}).text
     assert "gemini/a dedi" in page and "groq/b" in page
+
+
+# --- W3: telegram, http_json, web, change mode ---------------------------------------
+
+TG_PAGE = """<?xml version="1.0" encoding="utf-8"?><html><body>
+<div class="tgme_widget_message js-widget_message" data-post="kanal/7">
+  <div class="tgme_widget_message_reply"><div class="js-message_text">quoted, not this</div></div>
+  <a class="tgme_widget_message_photo_wrap" style="width:800px;background-image:url('https://cdn.telesco.pe/a.jpg')"></a>
+  <div class="tgme_widget_message_text js-message_text">MacBook Air &amp; M2<br/>16/512, $700</div>
+</div>
+<div class="tgme_widget_message js-widget_message" data-post="kanal/8">
+  <i class="tgme_widget_message_video_thumb" style="background-image:url('https://cdn.telesco.pe/v.jpg')"></i>
+</div>
+</body></html>"""
+
+
+def test_validate_w3():
+    tg = model.validate({"name": "t", "source": "telegram", "channels": ["@kanal_1", "https://t.me/Kanal2"]})
+    assert tg["channels"] == ["kanal_1", "Kanal2"]
+    js = model.validate({"name": "j", "source": "http_json", "url": "https://a.test/api", "method": "post",
+                         "fields": {"id": "id"}, "mode": "change", "state_min": 1})
+    assert js["method"] == "POST" and js["mode"] == "change"
+    web = {"name": "w", "source": "web", "url": "https://a.test/"}
+    for cfg, msg in [({"name": "t", "source": "telegram"}, "channels"),
+                     ({"name": "t", "source": "telegram", "channels": ["a b"]}, "channels"),
+                     ({"name": "j", "source": "http_json", "url": "https://a.test/"}, "fields"),
+                     ({"name": "j", "source": "http_json", "url": "https://a.test/", "fields": {"id": "i", "x": "y"}},
+                      "noma'lum maydon"),
+                     ({"name": "j", "source": "http_json", "url": "https://a.test/", "fields": {"id": "i"},
+                       "method": "PUT"}, "method"),
+                     ({"name": "j", "source": "http_json", "fields": {"id": "i"}}, "url"),
+                     ({**web, "scope": "//div["}, "XPath"), ({**web, "ignore": "("}, "regex"),
+                     ({**web, "state_min": "1"}, "state_min")]:
+        with pytest.raises(ValueError, match=msg):
+            model.validate(cfg)
+
+
+def test_state_rules_and_state_line():
+    it = RawWatchItem("1", "Reys 08:00", state="0")
+    assert "holat 0 < 1" in check_rules({"state_min": 1}, it)
+    assert check_rules({"state_min": 1}, RawWatchItem("1", "R", state="3")) == ""
+    assert check_rules({"state_min": 1}, RawWatchItem("1", "R", state="bor")) == ""  # not a number
+    assert check_rules({"include_any": ["bor"]}, RawWatchItem("1", "R", state="bor")) == ""
+
+    assert model.state_line(None, "3") == "📊 3"
+    assert model.state_line("0", "3") == "🔄 0 → 3"
+    assert model.state_line("3", "") == "🔄 3 → —"
+    assert model.state_line("a\nb", "a\nb\nc") == "➕ c"
+    assert model.state_line("a\nb", "a") == "➖ faqat o'chirilgan qatorlar"
+
+
+def test_telegram_items_and_a_channel_without_posts(monkeypatch):
+    items = sources.telegram_items(TG_PAGE)
+    assert [it.key for it in items] == ["tg:kanal/7", "tg:kanal/8"]
+    assert items[0].title == "MacBook Air & M2" and items[0].text == "16/512, $700"
+    assert items[0].url == "https://t.me/kanal/7" and items[0].images == ["https://cdn.telesco.pe/a.jpg"]
+    assert items[1].title == "📷" and items[1].images == ["https://cdn.telesco.pe/v.jpg"]
+
+    monkeypatch.setattr(sources, "get", lambda url, *a: "<html><body>card</body></html>")
+    with pytest.raises(RuntimeError, match="post yo'q"):
+        sources.telegram({"channels": ["yopiq"]})
+
+
+def test_http_json(monkeypatch):
+    sent = {}
+
+    def fake_get(url, method="GET", headers=None, body=None):
+        sent.update(url=url, method=method, headers=headers, body=body)
+        return json.dumps({"data": {"trips": [
+            {"id": 5, "dep": {"time": "08:00"}, "cost": "120 000", "seats": 0, "link": "/t/5",
+             "pics": ["/p.jpg"]},
+            {"id": 6, "dep": {"time": "10:00"}, "cost": None, "seats": 4},
+            {"dep": {"time": "no id"}},
+        ]}})
+
+    monkeypatch.setattr(sources, "get", fake_get)
+    cfg = {"url": "https://a.test/api/trips", "method": "POST", "body": {"date": "2026-12-30"},
+           "headers": {"Accept": "application/json"}, "items": "data.trips",
+           "fields": {"id": "id", "title": "dep.time", "price": "cost", "state": "seats", "url": "link",
+                      "image": "pics.0"}}
+    items = sources.http_json(cfg)
+    assert sent == {"url": cfg["url"], "method": "POST", "headers": cfg["headers"], "body": cfg["body"]}
+    assert [(it.key, it.title, it.price, it.state) for it in items] == [
+        ("json:5", "08:00", 120000.0, "0"), ("json:6", "10:00", None, "4")]
+    assert items[0].url == "https://a.test/t/5" and items[0].images == ["https://a.test/p.jpg"]
+    with pytest.raises(RuntimeError, match="ro'yxat emas"):
+        sources.http_json_items({"data": {}}, {**cfg, "items": "data"})
+
+
+WEB_PAGE = """<html><head><title> Yangiliklar </title><script>var t = "12:30";</script></head><body>
+<nav><a href="/">Bosh sahifa</a></nav>
+<main><p>Yangilangan 12:30</p>
+  <a href="/news/1#top">Qabul boshlandi</a> <a href="/news/1">Qabul boshlandi</a>
+  <a href="https://b.test/ad">Reklama</a> <a href="mailto:x@a.test">Pochta</a> <a href="/img"><img></a>
+</main></body></html>"""
+
+
+def test_web_links_and_page_change():
+    cfg = {"url": "https://a.test/list", "scope": "//main", "ignore": "Reklama"}
+    items = sources.web_items(WEB_PAGE, cfg)
+    assert [(it.key, it.title) for it in items] == [("https://a.test/news/1", "Qabul boshlandi")]
+    everything = sources.web_items(WEB_PAGE, {"url": "https://a.test/list"})
+    assert "https://a.test/" in [it.key for it in everything]
+
+    page = sources.web_items(WEB_PAGE, {**cfg, "mode": "change", "ignore": r"\d{1,2}:\d{2}"})
+    assert len(page) == 1 and page[0].title == "Yangiliklar" and page[0].key == "https://a.test/list"
+    assert "12:30" not in page[0].state and "Qabul boshlandi" in page[0].state
+    assert "var t" not in page[0].state  # scripts dropped
+    with pytest.raises(RuntimeError, match="scope"):
+        sources.web_items(WEB_PAGE, {**cfg, "scope": "//article"})
+
+
+def test_a_changed_source_key_rebaselines(session):
+    watch = runner.save_watch(session, {"name": "t", "source": "telegram", "channels": ["kanal1"]})
+    watch.baseline_done = True
+    runner.save_watch(session, {**watch.config, "include_any": ["a"]}, watch)
+    assert watch.baseline_done
+    runner.save_watch(session, {**watch.config, "channels": ["kanal2"]}, watch)
+    assert not watch.baseline_done
+
+
+async def test_change_mode_reports_states_without_a_baseline(session, job):
+    watch = _watch(session, mode="change", state_min=1, icon="🚌")
+    bot = FakeBot()
+
+    async def check():
+        session.execute(Watch.__table__.update().values(next_run_at=None))
+        session.commit()
+        await runner.run_due(bot)
+
+    job["items"] = [RawWatchItem("r1", "08:00", state="0"), RawWatchItem("r2", "10:00", state="3"),
+                    RawWatchItem("r2", "10:00", state="9")]
+    await check()  # no baseline: a seat that is already there is reported
+    assert [t for _, t in bot.sent] == ["🚌 <b>w</b> ✅\n<b>10:00</b>\n📊 3"]
+    assert _verdicts(session) == {"r1": "rule", "r2": "yes"}
+
+    await check()  # nothing changed, nothing sent
+    assert len(bot.sent) == 1
+
+    job["items"] = [RawWatchItem("r1", "08:00", state="2"), RawWatchItem("r2", "10:00", state="0")]
+    await check()
+    assert bot.sent[-1][1] == "🚌 <b>w</b> ✅\n<b>08:00</b>\n🔄 0 → 2" and len(bot.sent) == 2
+    assert _verdicts(session) == {"r1": "yes", "r2": "rule"}
+    r2 = session.get(WatchItem, (watch.id, "r2"))
+    assert (r2.prev_state, r2.state, r2.notified_at) == ("3", "0", None)
+
+    rows, _ = runner.history(session, watch.id)
+    assert {rows[0].key, rows[1].key} == {"r1", "r2"}
+
+
+def test_panel_shows_a_sample_per_source(panel):
+    page = panel.get("/watches/new").text
+    for sample in ("RSS", "Telegram kanal", "JSON API", "Sahifa: yangi havolalar", "Sahifa: o&#x27;zgarish"):
+        assert f"Namuna: {sample}" in page
