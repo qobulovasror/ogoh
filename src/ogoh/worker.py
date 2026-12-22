@@ -1,13 +1,17 @@
 """The recurring job: refresh the news, then hand each person what they are owed."""
 
 import asyncio
+import fcntl
 import logging
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from pathlib import Path
 
 from aiogram import Bot
 from aiogram.exceptions import TelegramForbiddenError, TelegramRetryAfter
-from sqlalchemy import select
+from sqlalchemy import make_url, select
 
 from ogoh.bot.keyboards import feedback_keyboard
 from ogoh.config import get_settings
@@ -41,8 +45,10 @@ class PipelineStats:
     stories: int = 0
     extracted: int = 0
     enriched: int = 0
+    skipped: int = 0  # items whose LLM batch failed
     researched: int = 0
     pruned: int = 0
+    busy: bool = False  # another process was already running it
 
 
 def _build_provider(settings) -> LLMProvider | None:
@@ -68,7 +74,38 @@ def _build_provider(settings) -> LLMProvider | None:
     return FallbackProvider(providers)
 
 
+def _lock_path(database_url: str) -> Path | None:
+    url = make_url(database_url)
+    if url.get_backend_name() != "sqlite" or url.database in (None, "", ":memory:"):
+        return None
+    return Path(f"{url.database}.pipeline.lock")
+
+
+@contextmanager
+def _exclusive(path: Path | None) -> Iterator[bool]:
+    """True if this process got the lock; the OS frees it if the process dies."""
+    if path is None:
+        yield True
+        return
+    with open(path, "a") as handle:
+        try:
+            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            got = True
+        except BlockingIOError:
+            got = False
+        yield got
+
+
 def run_pipeline(*, enrich_limit: int | None = None, skip_llm: bool = False) -> PipelineStats:
+    """One run at a time across processes: the bot's tick, the panel's button, the CLI."""
+    with _exclusive(_lock_path(get_settings().database_url)) as mine:
+        if not mine:
+            log.warning("pipeline already running in another process — skipped")
+            return PipelineStats(busy=True)
+        return _run_pipeline(enrich_limit=enrich_limit, skip_llm=skip_llm)
+
+
+def _run_pipeline(*, enrich_limit: int | None, skip_llm: bool) -> PipelineStats:
     """Refresh: ingest, cluster, enrich. Blocking — call it off the event loop.
 
     The one definition of the sequence. The bot's tick and the one-shot CLI both
@@ -131,6 +168,7 @@ def run_pipeline(*, enrich_limit: int | None = None, skip_llm: bool = False) -> 
             session, provider, batch_size=settings.enrich_batch_size, limit=enrich_limit
         )
         stats.enriched = enriched.enriched
+        stats.skipped = enriched.skipped
         log.info(
             "enrich: %d items over %d calls, %d skipped",
             enriched.enriched,

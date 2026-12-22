@@ -178,7 +178,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             return guard
         stats = await run_in_threadpool(run_pipeline)
         msg = (
-            f"Run tugadi: {stats.new_items} yangi, {stats.stories} to'plam, "
+            "Pipeline hozir botda ishlayapti — bir ozdan keyin qayta urinib ko'ring."
+            if stats.busy
+            else f"Run tugadi: {stats.new_items} yangi, {stats.stories} to'plam, "
             f"{stats.enriched} baholandi, {stats.researched} chuqur tahlil."
         )
         return RedirectResponse(f"/?msg={_q(msg)}", status_code=303)

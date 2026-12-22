@@ -126,7 +126,7 @@ class User(Base):
 
     digest_mode: Mapped[str] = mapped_column(String(16), default="daily")  # see DIGEST_MODES
     digest_hour: Mapped[int] = mapped_column(SmallInteger, default=9)
-    min_importance: Mapped[int] = mapped_column(SmallInteger, default=5)
+    min_importance: Mapped[int] = mapped_column(SmallInteger, default=6)
 
     # Without this a 20-minute scheduler would re-send a daily digest every 20
     # minutes for the whole hour it is due — the deliveries ledger would keep the

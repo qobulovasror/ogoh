@@ -27,11 +27,17 @@ class MenuBot:
         self.calls.append(([c.command for c in commands], scope))
 
 
-async def test_watch_commands_are_in_the_admin_menu_only():
+async def test_each_chat_gets_only_the_commands_it_can_use():
     bot = MenuBot()
-    await set_commands(bot, 42)
-    (everyone, default), (admin, scope) = bot.calls
-    assert default is None and "watches" not in everyone
-    assert scope.chat_id == 42 and {"watches", "history", "wtest", "admin"} <= set(admin)
+    await set_commands(bot, 42, [(7, True), (8, False)])
+    (everyone, default), *scoped = bot.calls
+    menus = {scope.chat_id: set(commands) for commands, scope in scoped}
 
-    await set_commands(MenuBot(fail=True), 42)  # logged, not raised
+    assert default is None
+    assert set(everyone) == {"topics", "freq", "time", "settings", "preview", "stop"}
+    assert menus[7] == set(everyone) | {"ask"}
+    assert menus[8] == set(everyone)
+    assert {"watches", "history", "wtest", "admin", "sources", "stats"} <= menus[42]
+    assert "ask" not in menus[42]  # the admin's own agent_enabled is not set here
+
+    await set_commands(MenuBot(fail=True), 42, [(7, True)])  # logged, not raised

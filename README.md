@@ -12,7 +12,7 @@ Multi-user ishlaydi. 12 ta manba → dedupe → to'liq matn → Gemini saralash 
 kunlik chuqur tahlil → har bir foydalanuvchiga o'z mavzulari bo'yicha digest.
 Yoniga: interaktiv `/ask` agenti (korpus + veb qidiruv) va admin panel.
 
-270 ta test, `uv run pytest`.
+276 ta test, `uv run pytest`.
 
 ## Ishga tushirish
 
@@ -99,29 +99,34 @@ o'zgargan ustunni tegmay qoldiradi — ya'ni sxema va model jimgina ayrilib keta
 
 ## Bot buyruqlari
 
-| Buyruq | Vazifa |
-|---|---|
-| `/start` | ro'yxatdan o'tish |
-| `/topics` | mavzu tanlash (10 ta teg, bosib yoq/o'chir) |
-| `/keywords` | erkin kalit so'zlar (teglardan tashqari) |
-| `/freq` | darhol / kunlik / haftalik / o'chirilgan |
-| `/time` | kunlik yig'ma soati |
-| `/zone` | vaqt mintaqa (soat shu bo'yicha hisoblanadi) |
-| `/level` | muhimlik chegarasi (past = ko'proq xabar) |
-| `/lang` | xulosalar tili (o'zbekcha / inglizcha) |
-| `/settings` | hamma sozlama bir ekranda |
-| `/preview` | hozir nima borligini ko'rish (yuborilgan deb belgilanmaydi) |
-| `/sources` | manba sog'ligi (bir hafta jim feed belgilanadi) |
-| `/stats` | umumiy holat (obunachi, oqim, jim manba soni) |
-| `/pause` | vaqtincha to'xtatish |
-| `/stop` | obunani bekor qilish (o'chirmaydi, sozlama qoladi) |
-| `/ask` | qidiruv agenti bilan suhbat (yoqilgan foydalanuvchiga) |
-| `/admin` | admin panelga bir martalik kod (faqat admin) |
-| `/watches` | watch'lar: holat, ⏸ ▶️ 🔍 📜 tugmalari (faqat admin) |
-| `/history <watch>` | watch topganlari va rad etilganlari, sababi bilan (faqat admin) |
-| `/wtest <watch> [model ...]` | oxirgi elementlarni bir nechta model bilan solishtirish (faqat admin) |
+"/" menyusida har kim faqat o'zi ishlata oladigan buyruqlarni ko'radi (menyu bot ishga
+tushganda o'rnatiladi). Menyuda yo'qlari ham yozilsa ishlaydi.
 
-Har bir yangilik ostida 👍/👎 tugmalari. Mavzu tanlanmasa — hammasi yuboriladi.
+| Buyruq | Vazifa | Menyuda |
+|---|---|---|
+| `/start` | ro'yxatdan o'tish, mavzu tanlash, "Tayyor" dan keyin darhol preview | — |
+| `/topics` | mavzu tanlash (10 ta teg, bosib yoq/o'chir) | hamma |
+| `/freq` | darhol / kunlik / haftalik / o'chirilgan | hamma |
+| `/time` | kunlik yig'ma soati | hamma |
+| `/settings` | hamma sozlama bir ekranda, har birini o'zgartiradigan buyruq bilan | hamma |
+| `/preview` | hozir nima borligini ko'rish (yuborilgan deb belgilanmaydi) | hamma |
+| `/stop` | obunani bekor qilish (o'chirmaydi, sozlama qoladi) | hamma |
+| `/keywords` | erkin kalit so'zlar (teglardan tashqari) | `/settings` da |
+| `/zone` | vaqt mintaqa (soat shu bo'yicha hisoblanadi) | `/settings` da |
+| `/level` | muhimlik chegarasi: 8+ / 6+ / 4+ (past = ko'proq xabar) | `/settings` da |
+| `/lang` | xulosalar tili (o'zbekcha / inglizcha) | `/settings` da |
+| `/ask` | qidiruv agenti bilan suhbat | yoqilganlarga |
+| `/sources` | manba sog'ligi (bir hafta jim feed belgilanadi) | admin |
+| `/stats` | umumiy holat (obunachi, oqim, jim manba soni) | admin |
+| `/admin` | admin panelga bir martalik kod (faqat admin) | admin |
+| `/watches` | watch'lar: holat, ⏸ ▶️ 🔍 📜 tugmalari (faqat admin) | admin |
+| `/history <watch>` | watch topganlari va rad etilganlari, sababi bilan (faqat admin) | admin |
+| `/wtest <watch> [model ...]` | oxirgi elementlarni bir nechta model bilan solishtirish (faqat admin) | admin |
+
+Har bir yangilik ostida 👍/👎 tugmalari (ikki yangilik bir qatorda). Mavzu tanlanmasa — hammasi yuboriladi.
+Pipeline ketma-ket 3 marta yiqilsa yoki AI javob bermasa, adminga bir marta ⚠️ keladi, tiklanganda ✅.
+Pipeline bir vaqtda faqat bitta joyda ishlaydi (bot, paneldagi tugma yoki CLI): DB yonidagi
+`*.pipeline.lock` fayl qulfi.
 `instant` rejim faqat 8/10 va undan yuqori bahoni yuboradi (model chiqishi, limit
 o'zgarishi).
 
@@ -136,7 +141,7 @@ to'g'ridan-to'g'ri tegmaydi.
   faqat model so'raganda va limit yetsa (Tavily kaliti bilan — `TAVILY_API_KEY`).
   Kalitsiz agent faqat korpusdan ishlaydi.
 - **Chegaralangan.** Bir savolga qadam soni (`AGENT_MAX_TOOL_CALLS`), veb qidiruv,
-  sahifa yuklash — hammasi capped. Cap urilsa model borига javob berishga majbur.
+  sahifa yuklash — hammasi capped. Cap urilsa model bor narsaga javob berishga majbur.
 - **Arzon uchta yo'l bilan.** Korpus vebdan oldin; takror savol cache'dan (TTL);
   har yangi savol kunlik budjetdan bitta birlik yeydi (`AGENT_DAILY_BUDGET`).
 - **Eskalatsiya.** Qiyin turda model bir marta kuchliroq modelga o'tadi
@@ -248,7 +253,7 @@ worker.py    davriy vazifa: pipeline + yetkazish
 watches/     watch'lar: config, qoidalar, manbalar (olx, rss, telegram, http_json, web), runner, ogoh-watch
 db/          SQLAlchemy modellar
 migrations/  alembic
-tests/       270 test
+tests/       276 test
 ```
 
 Ikkita bosqich e'tiborga loyiq — ikkalasi ham "jimgina yo'qotish" muammosini yopadi:

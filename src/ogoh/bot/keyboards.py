@@ -16,10 +16,6 @@ LEVEL_PREFIX = "level"
 WATCH_PREFIX = "w"  # w:<act>:<watch_id>[:offset], admin only
 DONE = "done"
 
-# A digest of ten stories would be twenty buttons — a wall under every message.
-# The top few carry most of the signal anyway.
-MAX_FEEDBACK_ROWS = 5
-
 _FREQ_LABELS = {
     "instant": "Darhol (faqat muhimi)",
     "daily": "Kunlik",
@@ -100,13 +96,13 @@ def tz_keyboard(current: str) -> InlineKeyboardMarkup:
     return builder.as_markup()
 
 
-# The thresholds worth offering. The rubric in prompts.py makes 8 the "launches and
-# limit changes only" line and 5 the everyday floor; 3 lets the merely-interesting
-# through. Free-form 0-10 would be a slider nobody would tune sensibly.
+# The thresholds worth offering. The rubric in prompts.py scores in even steps, so
+# 8 is "launches and limit changes only", 6 the everyday floor, 4 the merely
+# interesting. Free-form 0-10 would be a slider nobody would tune sensibly.
 _LEVELS: dict[int, str] = {
     8: "Faqat eng muhimi (8+)",
-    5: "Muvozanat (5+)",
-    3: "Ko'proq (3+)",
+    6: "Muvozanat (6+)",
+    4: "Ko'proq (4+)",
 }
 
 
@@ -130,7 +126,7 @@ LEVEL_KEYS: frozenset[int] = frozenset(_LEVELS)
 
 
 def feedback_keyboard(entries: Sequence) -> InlineKeyboardMarkup | None:
-    """One row per story, numbered to match the digest text.
+    """A 👍/👎 pair per story, numbered to match the digest text, two stories a row.
 
     Telegram attaches a keyboard to a message, not to a paragraph inside it, so
     the numbering is what ties a button to the story it is about.
@@ -139,12 +135,13 @@ def feedback_keyboard(entries: Sequence) -> InlineKeyboardMarkup | None:
         return None
 
     builder = InlineKeyboardBuilder()
-    for position, entry in enumerate(entries[:MAX_FEEDBACK_ROWS], start=1):
+    for position, entry in enumerate(entries, start=1):
         cluster = entry.item.cluster_id or entry.item.id
-        builder.row(
+        builder.add(
             InlineKeyboardButton(text=f"{position} 👍", callback_data=f"{VOTE_PREFIX}:{cluster}:1"),
             InlineKeyboardButton(text=f"{position} 👎", callback_data=f"{VOTE_PREFIX}:{cluster}:-1"),
         )
+    builder.adjust(4)
     return builder.as_markup()
 
 

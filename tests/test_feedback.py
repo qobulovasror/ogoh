@@ -10,7 +10,7 @@ from sqlalchemy import func, select
 from stubs import StubCallback, StubMessage, StubUser
 
 from ogoh.bot import handlers
-from ogoh.bot.keyboards import MAX_FEEDBACK_ROWS, feedback_keyboard
+from ogoh.bot.keyboards import feedback_keyboard
 from ogoh.db.models import Feedback
 from ogoh.pipeline.digest import top_entries
 
@@ -80,21 +80,24 @@ async def test_the_keyboard_numbers_match_the_digest(session, make_item, make_en
     entries = top_entries(session, min_importance=5, limit=10)
     keyboard = feedback_keyboard(entries)
 
-    for position, (row, entry) in enumerate(zip(keyboard.inline_keyboard, entries), start=1):
+    buttons = [button for row in keyboard.inline_keyboard for button in row]
+    for position, entry in enumerate(entries, start=1):
+        up, down = buttons[2 * position - 2 : 2 * position]
         cluster = entry.item.cluster_id or entry.item.id
-        assert row[0].text.startswith(f"{position} ")
-        assert row[0].callback_data == f"vote:{cluster}:1"
-        assert row[1].callback_data == f"vote:{cluster}:-1"
+        assert up.text.startswith(f"{position} ")
+        assert up.callback_data == f"vote:{cluster}:1"
+        assert down.callback_data == f"vote:{cluster}:-1"
 
 
-async def test_the_keyboard_does_not_become_a_wall(session, make_item, make_enrichment):
+async def test_every_story_gets_buttons_two_stories_a_row(session, make_item, make_enrichment):
     for i in range(10):
         make_enrichment(make_item(f"Story {i}"), importance=8)
 
     entries = top_entries(session, min_importance=5, limit=10)
     keyboard = feedback_keyboard(entries)
 
-    assert len(keyboard.inline_keyboard) == MAX_FEEDBACK_ROWS
+    assert [len(row) for row in keyboard.inline_keyboard] == [4] * 5
+    assert keyboard.inline_keyboard[-1][-1].text == "10 👎"
 
 
 def test_an_empty_digest_gets_no_keyboard():

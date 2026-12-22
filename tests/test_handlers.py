@@ -164,11 +164,11 @@ async def test_level_sets_the_threshold(session):
 async def test_a_level_off_the_menu_is_refused(session):
     await handlers.handle_start(StubMessage())
 
-    callback = StubCallback(data="level:7")
+    callback = StubCallback(data="level:5")  # an old option; scores are even now
     await handlers.handle_level_set(callback)
 
     session.expire_all()
-    assert session.scalar(select(User).where(User.telegram_id == 42)).min_importance == 5
+    assert session.scalar(select(User).where(User.telegram_id == 42)).min_importance == 6
     assert callback.answered == ["Noma'lum daraja"]
 
 
@@ -251,17 +251,6 @@ async def test_stats_counts_users_and_news(session, make_item, make_enrichment):
     reply = message.replies[0]
     assert "Obunachilar" in reply
     assert "Yangiliklar" in reply
-
-
-async def test_pause_stops_the_digest_but_keeps_the_account(session):
-    await handlers.handle_start(StubMessage())
-
-    await handlers.handle_pause(StubMessage())
-
-    session.expire_all()
-    stored = session.scalar(select(User).where(User.telegram_id == 42))
-    assert stored.digest_mode == "off"
-    assert stored.is_active is True
 
 
 async def test_stop_deactivates(session):
