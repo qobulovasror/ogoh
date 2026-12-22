@@ -4,6 +4,7 @@
 > (2026-11-29 qarori). **W2 kodi yozildi** (branch `w2-watch-ai`): 260 test o'tdi, `alembic check` toza. Haqiqiy
 > modellar bilan sinalmagan. 2026-11-29. **W3 kodi yozildi** (branch `w3-watch-sources`, 2026-12-22): `telegram`,
 > `http_json`, `web`, `change` rejimi; 270 test o'tdi. Tafsilot va qilinmaganlari §12 W3 da.
+> **W5 boshlandi** (branch `w5-watch-new`, 2026-12-23): botda `/new` — AI qoralama, sinov, ✅/❌. §12 W5 da.
 > ✅ = amalda tekshirilgan, ❓ = hali tekshirilmagan, 🔎 = internetdan o'rganilgan.
 
 **Qaror (2026-11-23):** alohida loyiha bo'lgan Tracker (`~/Desktop/explore/new/tracker`) Ogoh ichiga
@@ -347,8 +348,14 @@ holati §14 da.
 - **Tayyor mezoni:** JS bilan ishlaydigan bitta sayt va bitta yopiq kanal VPS'da ishlaydi.
 
 ### W5 — Qulayliklar
-- `/new` da AI yordamchisi, `ai.images` (AI'ga rasm), 👎 lardan few-shot, jim soatlar, ko'p mos
-  elementni bitta xabarga birlashtirish.
+- [x] `/new <havola va tavsif>` da AI yordamchisi (`watches/draft.py`): havola turi aniqlanadi (OLX, Telegram
+      yuklanmaydi; boshqasi yuklanib RSS/JSON/HTML deb ajratiladi, JSON'da ro'yxat yo'llari, HTML'da havolasi
+      ko'p `id` li qismlar AI'ga beriladi), AI'ga kalitlar ro'yxati va paneldagi namunalar beriladi, qoralama
+      `validate` dan o'tmasa xato bilan bir marta qaytariladi, `ai.models` olib tashlanadi, band nomga `-2`.
+      Bir marta sinov yuklash (nechta element, qoidadan nechtasi o'tdi, 3 ta misol), ✅ saqlash va darhol
+      tekshiruv, ❌ bekor. Qoralama xotirada (restart'da yo'qoladi). Chaqiruvlar `WATCH_AI_DAILY_LIMIT` ga kiradi.
+- [ ] `ai.images` (AI'ga rasm), 👎 lardan few-shot, jim soatlar, ko'p mos elementni bitta xabarga birlashtirish.
+- **Qilinmadi:** qoralamani bot ichida suhbat bilan tahrirlash (hozir: `/new` ni aniqroq yozish yoki panel).
 
 ---
 

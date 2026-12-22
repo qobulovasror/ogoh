@@ -122,6 +122,7 @@ tushganda o'rnatiladi). Menyuda yo'qlari ham yozilsa ishlaydi.
 | `/watches` | watch'lar: holat, ⏸ ▶️ 🔍 📜 tugmalari (faqat admin) | admin |
 | `/history <watch>` | watch topganlari va rad etilganlari, sababi bilan (faqat admin) | admin |
 | `/wtest <watch> [model ...]` | oxirgi elementlarni bir nechta model bilan solishtirish (faqat admin) | admin |
+| `/new <havola va tavsif>` | AI watch qoralamasini tuzadi, bir marta sinab ko'rsatadi, ✅ saqlaydi (faqat admin) | admin |
 
 Har bir yangilik ostida 👍/👎 tugmalari (ikki yangilik bir qatorda). Mavzu tanlanmasa — hammasi yuboriladi.
 Pipeline ketma-ket 3 marta yiqilsa yoki AI javob bermasa, adminga bir marta ⚠️ keladi, tiklanganda ✅.
@@ -194,6 +195,11 @@ ai.models = ["gemini/gemini-3.1-flash-lite", "groq/llama-3.3-70b-versatile"]  # 
 - `mode = "change"`: element `state` i o'zgarsa yana baholanadi va xabar keladi (`🔄 eski → yangi`),
   baseline yo'q. `state_min = 1` — bo'sh joy 0 bo'lgan reyslar jim.
 - Ketma-ket 3 xato → ⚠️ bir marta, tiklanganda ✅.
+- **Botdan qo'shish:** `/new https://www.olx.uz/... macbook M1 16GB, 700$ gacha`. AI havolani aniqlaydi (OLX,
+  Telegram, RSS, JSON yoki sahifa — sahifada havolasi ko'p qismlarni ham ko'radi), TOML qoralama tuzadi;
+  qoralama xato bo'lsa, xatoni ko'rsatib bir marta qayta so'raydi. Bot manbani bir marta yuklab, nechta element
+  topilgani va qoidadan nechtasi o'tganini ko'rsatadi; ✅ saqlaydi va darhol birinchi tekshiruvni boshlaydi.
+  AI chaqiruvlari `WATCH_AI_DAILY_LIMIT` ga kiradi.
 - Bot har daqiqa vaqti kelgan watch'larni tekshiradi. Botdagi 🔍/▶️ darhol, paneldagi 🔍 shu daqiqada bajariladi.
 - **AI** (`ai.prompt` bo'lsa): qoidadan o'tganlar 10 tadan bitta chaqiruvda baholanadi → ✅/❓ xabar,
   ❌ faqat tarixda. Zanjirdagi model xato qilsa, keyingisi. AI 3 marta javob bermasa, element ❓ bilan

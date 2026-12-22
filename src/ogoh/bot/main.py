@@ -48,6 +48,7 @@ _ADMIN_COMMANDS = [
     ("sources", "manba sog'ligi"),
     ("stats", "umumiy holat"),
     ("watches", "watch'lar va tugmalar"),
+    ("new", "yangi watch: havola va tavsif, AI tuzadi"),
     ("history", "watch topganlari va rad etilganlari"),
     ("wtest", "modellarni solishtirish"),
     ("admin", "admin panelga kirish kodi"),

@@ -66,5 +66,8 @@ class RotatingProvider:
     def judge_watch(self, prompt, items):
         return self._run("judge_watch", prompt, items)
 
+    def draft_watch(self, prompt):
+        return self._run("draft_watch", prompt)
+
     def agent_step(self, system: str, transcript: str):
         return self._run("agent_step", system, transcript)
