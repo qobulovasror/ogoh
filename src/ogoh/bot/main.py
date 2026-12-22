@@ -14,18 +14,60 @@ from aiogram.client.default import DefaultBotProperties
 from aiogram.enums import ParseMode
 from aiogram.fsm.storage.base import BaseStorage
 from aiogram.fsm.storage.memory import MemoryStorage
+from aiogram.types import BotCommand, BotCommandScopeChat
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 
 from ogoh import logsetup
 from ogoh.bot.agent_handlers import agent_router
 from ogoh.bot.handlers import router
+from ogoh.bot.watch_handlers import watch_router
 from ogoh.config import Settings, get_settings
 from ogoh.db.session import init_db
+from ogoh.watches.runner import run_due
 from ogoh.worker import deliver_due_digests, run_pipeline
 
 log = logging.getLogger("ogoh.bot")
 
 _INTERVAL_MINUTES = 20
+
+# Telegram's "/" menu (as Tracker set it). Admin commands show only in the admin's chat.
+_COMMANDS = [
+    ("topics", "mavzu tanlash"),
+    ("keywords", "erkin kalit so'zlar"),
+    ("freq", "darhol / kunlik / haftalik / o'chirilgan"),
+    ("time", "kunlik yig'ma soati"),
+    ("zone", "vaqt mintaqasi"),
+    ("level", "muhimlik chegarasi"),
+    ("lang", "xulosalar tili"),
+    ("settings", "hamma sozlama bir ekranda"),
+    ("preview", "hozir nima borligini ko'rish"),
+    ("sources", "manba sog'ligi"),
+    ("stats", "umumiy holat"),
+    ("pause", "vaqtincha to'xtatish"),
+    ("stop", "obunani bekor qilish"),
+    ("ask", "qidiruv agenti bilan suhbat"),
+]
+_ADMIN_COMMANDS = [
+    ("watches", "watch'lar va tugmalar"),
+    ("history", "watch topganlari va rad etilganlari"),
+    ("wtest", "modellarni solishtirish"),
+    ("admin", "admin panelga kirish kodi"),
+]
+
+
+async def set_commands(bot: Bot, admin_id: int) -> None:
+    """Never raises: a missing menu must not keep the bot from starting."""
+    def menu(pairs):
+        return [BotCommand(command=c, description=d) for c, d in pairs]
+
+    try:
+        await bot.set_my_commands(menu(_COMMANDS))
+        if admin_id:
+            await bot.set_my_commands(
+                menu(_COMMANDS + _ADMIN_COMMANDS), scope=BotCommandScopeChat(chat_id=admin_id)
+            )
+    except Exception:
+        log.warning("bot command menu not set", exc_info=True)
 
 
 def build_storage(settings: Settings) -> BaseStorage:
@@ -81,12 +123,14 @@ async def _run() -> int:
         settings.telegram_bot_token,
         default=DefaultBotProperties(parse_mode=ParseMode.HTML),
     )
+    await set_commands(bot, settings.admin_telegram_id)
     # Memory by default, Redis if REDIS_URL is set — the latter keeps an open
     # /ask conversation alive across a restart. Either way a dropped one is
     # recoverable by asking again.
     dispatcher = Dispatcher(storage=build_storage(settings))
     dispatcher.include_router(router)
     dispatcher.include_router(agent_router)
+    dispatcher.include_router(watch_router)
 
     scheduler = AsyncIOScheduler(timezone="UTC")
     scheduler.add_job(
@@ -102,8 +146,19 @@ async def _run() -> int:
         coalesce=True,
         misfire_grace_time=300,
     )
+    # Its own job, so a stuck feed or LLM in the pipeline never delays a watch, and back.
+    scheduler.add_job(
+        run_due,
+        "interval",
+        seconds=60,
+        args=[bot],
+        id="watches",
+        max_instances=1,
+        coalesce=True,
+        misfire_grace_time=60,
+    )
     scheduler.start()
-    log.info("scheduler started — pipeline every %d minutes", _INTERVAL_MINUTES)
+    log.info("scheduler started — pipeline every %d minutes, watches every minute", _INTERVAL_MINUTES)
 
     try:
         await dispatcher.start_polling(bot)

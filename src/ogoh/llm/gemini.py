@@ -1,4 +1,5 @@
 import logging
+from typing import Literal
 
 from google import genai
 from google.genai import types
@@ -12,14 +13,18 @@ from ogoh.llm.base import (
     ResearchInput,
     ResearchResult,
     Verdict,
+    WatchInput,
+    WatchVerdict,
 )
 from ogoh.llm.prompts import (
     PAIR_SYSTEM_INSTRUCTION,
     RESEARCH_SYSTEM_INSTRUCTION,
     SYSTEM_INSTRUCTION,
+    WATCH_SYSTEM_INSTRUCTION,
     build_classify_prompt,
     build_pair_prompt,
     build_research_prompt,
+    build_watch_prompt,
 )
 
 log = logging.getLogger(__name__)
@@ -53,6 +58,16 @@ class _PairBatch(BaseModel):
 class _Research(BaseModel):
     body: str
     body_uz: str = ""
+
+
+class _WatchVerdict(BaseModel):
+    index: int
+    verdict: Literal["yes", "maybe", "no"]
+    reason: str = ""
+
+
+class _WatchBatch(BaseModel):
+    verdicts: list[_WatchVerdict]
 
 
 class _Action(BaseModel):
@@ -147,6 +162,23 @@ class GeminiProvider:
         )
         result = _Research.model_validate_json(interaction.output_text)
         return ResearchResult(body=result.body.strip(), body_uz=result.body_uz.strip())
+
+    def judge_watch(self, prompt: str, items: list[WatchInput]) -> list[WatchVerdict]:
+        if not items:
+            return []
+        interaction = self._client.interactions.create(
+            model=self.model,
+            input=build_watch_prompt(prompt, items),
+            system_instruction=WATCH_SYSTEM_INSTRUCTION,
+            generation_config={"temperature": 0.0},
+            response_format={
+                "type": "text",
+                "mime_type": "application/json",
+                "schema": _WatchBatch.model_json_schema(),
+            },
+        )
+        batch = _WatchBatch.model_validate_json(interaction.output_text)
+        return [WatchVerdict(v.index, v.verdict, v.reason.strip()) for v in batch.verdicts]
 
     def agent_step(self, system: str, transcript: str) -> AgentAction:
         """One decision in the /ask agent loop: pick the next action.

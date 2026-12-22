@@ -56,6 +56,21 @@ class PairVerdict:
     reason: str = ""
 
 
+@dataclass(slots=True)
+class WatchInput:
+    index: int
+    title: str
+    text: str
+    price: str = ""
+
+
+@dataclass(slots=True)
+class WatchVerdict:
+    index: int
+    verdict: str  # yes | maybe | no
+    reason: str = ""
+
+
 class LLMProvider(Protocol):
     """Free tiers change their terms; providers get swapped. Keep that a config edit."""
 
@@ -78,4 +93,8 @@ class LLMProvider(Protocol):
 
     def research(self, payload: ResearchInput) -> ResearchResult:
         """Write up one story in depth, from its coverage and its run-up."""
+        ...
+
+    def judge_watch(self, prompt: str, items: list[WatchInput]) -> list[WatchVerdict]:
+        """Does each element match the admin's prompt? Matched back by index, like classify_batch."""
         ...

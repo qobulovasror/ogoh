@@ -50,6 +50,7 @@ from ogoh.db.models import (
     User,
     UserKeyword,
     UserTopic,
+    Watch,
 )
 from ogoh.db.session import session_scope
 from ogoh.pipeline.digest import as_utc, render_telegram_messages
@@ -548,6 +549,17 @@ async def handle_stats(message: Message) -> None:
             )
             or 0
         )
+        # Watches are the admin's own, so only the admin sees them here.
+        admin_id = get_settings().admin_telegram_id
+        watches = ""
+        if admin_id and message.from_user.id == admin_id:
+            total = session.scalar(select(func.count()).select_from(Watch)) or 0
+            failing = session.scalar(
+                select(func.count()).select_from(Watch).where(Watch.fail_count > 0)
+            ) or 0
+            watches = f"\nWatch'lar: <b>{total}</b>"
+            if failing:
+                watches += f" · <b>{failing}</b> xato ⚠️"
 
     text = (
         "<b>📊 Holat</b>\n\n"
@@ -558,6 +570,7 @@ async def handle_stats(message: Message) -> None:
         f"Yangiliklar: 24 soatda <b>{items_day}</b> (jami {items_total})\n"
         f"Baholangan: 24 soatda <b>{enriched_day}</b>\n"
         f"LLM: <b>{_provider_label(get_settings())}</b>"
+        + watches
     )
     await message.answer(text)
 

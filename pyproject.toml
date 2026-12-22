@@ -31,6 +31,7 @@ packages = ["src/ogoh"]
 ogoh = "ogoh.cli:main"
 ogoh-bot = "ogoh.bot.main:run"
 ogoh-admin = "ogoh.admin.main:run"
+ogoh-watch = "ogoh.watches.cli:main"
 
 [tool.ruff]
 line-length = 100

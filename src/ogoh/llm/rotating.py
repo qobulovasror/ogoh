@@ -63,5 +63,8 @@ class RotatingProvider:
     def research(self, payload):
         return self._run("research", payload)
 
+    def judge_watch(self, prompt, items):
+        return self._run("judge_watch", prompt, items)
+
     def agent_step(self, system: str, transcript: str):
         return self._run("agent_step", system, transcript)

@@ -25,6 +25,9 @@ EXPECTED_TABLES = {
     "users",
     "user_topics",
     "deliveries",
+    "watches",
+    "watch_items",
+    "watch_ai_usage",
 }
 
 

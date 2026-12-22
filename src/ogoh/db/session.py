@@ -47,6 +47,11 @@ def init_db() -> None:
     command.upgrade(config, "head")
     log.debug("schema at head")
 
+    # WAL is stored in the file, so setting it once here covers the admin process too.
+    if get_engine().dialect.name == "sqlite":
+        with get_engine().connect() as connection:
+            connection.exec_driver_sql("PRAGMA journal_mode=WAL")
+
 
 @contextmanager
 def session_scope() -> Iterator[Session]:

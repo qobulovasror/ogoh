@@ -60,3 +60,6 @@ class FallbackProvider:
 
     def research(self, payload: ResearchInput) -> ResearchResult:
         return self._run("research", payload)
+
+    def judge_watch(self, prompt, items):
+        return self._run("judge_watch", prompt, items)
