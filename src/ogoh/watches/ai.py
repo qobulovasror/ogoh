@@ -17,7 +17,7 @@ from ogoh.llm.fallback import FallbackProvider
 from ogoh.llm.gemini import GeminiProvider
 from ogoh.llm.groq import GroqProvider
 from ogoh.llm.rotating import RotatingProvider, split_keys
-from ogoh.watches.model import VERDICT, AI_PREFIXES, check_model_name, fprice, short
+from ogoh.watches.model import VERDICT, AI_PREFIXES, check_model_name, fprice, short, state_line
 
 BATCH = 10
 MAX_TRIES = 3
@@ -90,7 +90,12 @@ def prompt_hash(prompt: str) -> str:
 
 
 def inputs(rows) -> list[WatchInput]:
-    return [WatchInput(i, r.title or "", r.text or "", fprice(r.price, r.currency)) for i, r in enumerate(rows)]
+    out = []
+    for i, r in enumerate(rows):
+        # The state rides in the text, so a change-mode verdict can see what changed.
+        text = "\n".join(filter(None, (r.text, state_line(r.prev_state, r.state))))
+        out.append(WatchInput(i, r.title or "", text, fprice(r.price, r.currency)))
+    return out
 
 
 def judge(llm, prompt: str, rows) -> dict[int, WatchVerdict]:

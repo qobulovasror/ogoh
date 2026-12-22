@@ -41,7 +41,7 @@ from ogoh.sources.registry import FETCHERS
 from ogoh.taxonomy import TAG_KEYS, TAGS
 from ogoh.bot.keyboards import key_digest
 from ogoh.watches import ai
-from ogoh.watches.model import VERDICT, fprice, short, to_toml
+from ogoh.watches.model import VERDICT, fprice, short, state_line, to_toml
 from ogoh.watches.runner import delete_watch, history, save_watch, vote, watch_rows
 from ogoh.worker import run_pipeline
 
@@ -850,24 +850,71 @@ every = "20m"
 # ai.models = ["gemini/gemini-3.1-flash-lite", "groq/llama-3.3-70b-versatile"]
 """
 
-_WATCH_EXAMPLE_RSS = """name = "hn-claude"
+_WATCH_EXAMPLES = {
+    "RSS": """name = "hn-claude"
 source = "rss"
 url = "https://hnrss.org/newest?q=claude"
 every = "30m"
 icon = "📰"
-"""
+""",
+    "Telegram kanal": """name = "kanal-noutbuk"
+source = "telegram"
+channels = ["kanal_nomi", "boshqa_kanal"]   # ochiq kanallar, t.me/kanal_nomi
+every = "15m"
+icon = "💻"
+include_any = ["noutbuk", "ноутбук", "macbook"]
+ai.prompt = "RAM kamida 16 GB, narx $500 gacha, Toshkentda"
+""",
+    "JSON API (bilet, change)": """name = "avtobus-samarqand"
+source = "http_json"
+mode = "change"     # holati (bo'sh joy) o'zgarsa xabar
+# DevTools → Network: sahifa ma'lumotni olayotgan so'rov
+url = "https://example.uz/api/trips"
+method = "POST"
+body = { from = "1", to = "2", date = "2026-12-30" }
+items = "data.trips"
+fields = { id = "id", title = "departure", price = "price", state = "free_seats" }
+state_min = 1       # 0 joyli reyslar jim
+every = "10m"
+icon = "🚌"
+""",
+    "Sahifa: yangi havolalar": """name = "universitet-yangilik"
+source = "web"
+url = "https://example.uz/news"
+scope = "//main"    # DevTools → Copy XPath; berilmasa butun sahifa
+every = "6h"
+ai.prompt = "Faqat magistratura qabuli yoki grant haqidagi yangiliklar"
+""",
+    "Sahifa: o'zgarish": """name = "qabul-sahifasi"
+source = "web"
+mode = "change"     # sahifa matni o'zgarsa, qo'shilgan qatorlar keladi
+url = "https://example.uz/admission"
+scope = "//main"
+ignore = '\\d{1,2}:\\d{2}'   # har safar o'zgaradigan soat hisobga olinmaydi
+every = "1h"
+""",
+}
 
 _WATCH_KEYS = (
     ("name", "nomi: kichik lotin harflar, raqam, - va _ (40 belgigacha)"),
-    ("source", "manba: olx yoki rss"),
-    ("url", "olx: qidiruv sahifasi manzili, filtrlari bilan; rss: RSS/Atom manzili"),
+    ("source", "manba: olx, rss, telegram, http_json, web"),
+    ("mode", '"new" (standart): yangi element; "change": element holati o\'zgarsa (baseline yo\'q)'),
+    ("url", "olx: qidiruv sahifasi; rss: RSS/Atom; http_json: API manzili; web: sahifa"),
     ("params", "olx API parametrlari to'g'ridan-to'g'ri, masalan { category_id = 1147, city_id = 4 }"),
-    ("every", "tekshirish oralig'i: 20m, 1h, 1d (olx kamida 10m, rss kamida 5m)"),
-    ("include_all", "hamma so'z bo'lishi kerak"),
+    ("channels", "telegram: ochiq kanallar nomi, masalan [\"kanal1\", \"kanal2\"]"),
+    ("method, headers, body", "http_json: GET/POST, sarlavhalar jadvali, POST uchun JSON jadval"),
+    ("items", 'http_json: ro\'yxat turgan yo\'l, masalan "data.trips" (ildiz bo\'lsa "")'),
+    ("fields", "http_json: id (shart), title, text, url, price, currency, state, image — "
+               "har biri JSON ichidagi yo'l"),
+    ("scope", "web: sahifaning kerakli qismi, XPath (masalan //main yoki //div[@id='news'])"),
+    ("ignore", "web: regex; new — mos havolalar tashlanadi, change — mos matn hisobga olinmaydi"),
+    ("every", "tekshirish oralig'i: 20m, 1h, 1d (olx kamida 10m, qolganlari kamida 5m)"),
+    ("include_all", "hamma so'z bo'lishi kerak (sarlavha, matn va holat ichidan)"),
     ("include_any", "kamida bitta so'z bo'lishi kerak"),
     ("exclude_any", "bitta so'z bo'lsa ham tashlanadi"),
     ("price_min, price_max", "narx chegarasi"),
     ("currency", "narx chegarasi valyutasi: USD yoki UZS"),
+    ("state_min", "holat son bo'lsa, eng kami (masalan bo'sh joy ≥ 1)"),
     ("icon", 'xabardagi belgi, masalan "🏠"'),
     ("ai.prompt", "nima qidirilayotgani oddiy tilda; qoidadan o'tganlarni AI ✅/❓/❌ qiladi"),
     ("ai.models", "modellar zanjiri: gemini/, groq/, openrouter/, deepseek/, mistral/ + model nomi; "
@@ -919,8 +966,9 @@ def _watch_form(watch_id: int, title: str, text: str, err: str = "") -> str:
         f"<textarea name='toml' class='code' spellcheck='false'>{escape(text)}</textarea>"
         "<div style='margin-top:.6rem'><button>Saqlash</button></div></form>"
         f"<details><summary>Kalitlar</summary><table>{keys}</table></details>"
-        f"<details><summary>Namuna: RSS</summary><pre>{escape(_WATCH_EXAMPLE_RSS)}</pre></details>"
-        f"{delete}"
+        + "".join(f"<details><summary>Namuna: {escape(k)}</summary><pre>{escape(v)}</pre></details>"
+                  for k, v in _WATCH_EXAMPLES.items())
+        + delete
     )
 
 
@@ -964,6 +1012,7 @@ def _watch_card(r: WatchItem, watch_name: str, back: str = "/watches/history") -
         for u in (r.images or [])[:3]
     )
     reason = f"<div>💬 {escape(r.reason)}</div>" if r.reason else ""
+    state = f"<div>{escape(state_line(r.prev_state, r.state))}</div>" if r.state or r.prev_state else ""
     sent = " · 📨 yuborilgan" if r.notified_at else ""
     model = f" · 🤖 {escape(r.model)}" if r.model else ""
     return (
@@ -971,5 +1020,5 @@ def _watch_card(r: WatchItem, watch_name: str, back: str = "/watches/history") -
         f"<div>{VERDICT.get(r.verdict, '')} <a href='{url}' target='_blank' rel='noreferrer'>"
         f"<b>{escape(r.title or '')}</b></a> {escape(fprice(r.price, r.currency))}</div>"
         f"<div class='muted'>{escape(watch_name)} · {_fmt(r.first_seen)}{sent}{model}</div>"
-        f"<div>{escape(short(r.text, 300))}</div>{reason}<div>{_vote_form(r, back)}</div></div></div>"
+        f"<div>{escape(short(r.text, 300))}</div>{state}{reason}<div>{_vote_form(r, back)}</div></div></div>"
     )

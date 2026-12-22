@@ -24,7 +24,7 @@ from ogoh.config import get_settings
 from ogoh.db.models import Watch
 from ogoh.db.session import session_scope
 from ogoh.watches import ai
-from ogoh.watches.model import VERDICT, fprice, short
+from ogoh.watches.model import VERDICT, fprice, short, state_line
 from ogoh.watches.runner import history, run_watch, vote, watch_rows
 
 watch_router = Router()
@@ -65,6 +65,8 @@ def history_view(session: Session, w: Watch, offset: int):
     for r in rows:
         line = (f"{VERDICT.get(r.verdict, '')} {link(short(r.title, 80), r.url)} "
                 f"{escape(fprice(r.price, r.currency))} · {_ago(r.first_seen, now)}")
+        if state := state_line(r.prev_state, r.state):
+            line += f"\n    {escape(short(state, 150))}"
         if r.reason:
             line += f"\n    💬 {escape(short(r.reason, 150))}"
         lines.append(line)

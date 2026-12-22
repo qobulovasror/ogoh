@@ -15,7 +15,7 @@ from ogoh import logsetup
 from ogoh.db.models import Watch
 from ogoh.db.session import init_db, session_scope
 from ogoh.watches import ai
-from ogoh.watches.model import fprice, to_toml
+from ogoh.watches.model import fprice, short, to_toml
 from ogoh.watches.rules import check_rules
 from ogoh.watches.runner import save_watch
 from ogoh.watches.sources import SOURCES
@@ -79,6 +79,8 @@ def main(argv: list[str] | None = None) -> int:
         reason = check_rules(cfg, it)
         print(f"{'🚫' if reason else '✅'} {it.title} {fprice(it.price, it.currency)} {reason}".rstrip())
         print(f"   {it.url}")
+        if it.state:
+            print(f"   📊 {short(it.state, 100)}")
     print(f"{len(items)} ta element")
     return 0
 
