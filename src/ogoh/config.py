@@ -1,5 +1,6 @@
 from functools import lru_cache
 
+from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -28,6 +29,8 @@ class Settings(BaseSettings):
     mistral_api_key: str = ""
     # Watch AI calls (batches of up to 10) per day, all watches. Gemini's quota is shared with news.
     watch_ai_daily_limit: int = 200
+    # Watch messages go out without sound in these hours, admin's time zone: "23-8". Blank = off.
+    watch_quiet_hours: str = Field("", pattern=r"^(([01]?\d|2[0-3])-([01]?\d|2[0-3]))?$")
 
     database_url: str = "sqlite:///ogoh.db"
 

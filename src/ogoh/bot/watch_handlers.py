@@ -26,8 +26,8 @@ from ogoh.config import get_settings
 from ogoh.db.models import Watch
 from ogoh.db.session import session_scope
 from ogoh.watches import ai, draft
-from ogoh.watches.model import VERDICT, fprice, short, state_line, to_toml
-from ogoh.watches.runner import history, run_watch, save_watch, vote, watch_rows
+from ogoh.watches.model import short, to_toml
+from ogoh.watches.runner import history, item_line, run_watch, save_watch, vote, watch_rows
 
 watch_router = Router()
 
@@ -45,12 +45,6 @@ watch_router.message.filter(is_admin)
 watch_router.callback_query.filter(is_admin)
 
 
-def link(title: str, url: str | None) -> str:
-    if (url or "").startswith(("http://", "https://")):
-        return f'<a href="{escape(url)}">{escape(title)}</a>'
-    return escape(title)
-
-
 def watch_line(w: Watch, day: int, total: int) -> str:
     err = f"\n⚠️ {escape(short(w.last_error, 200))}" if w.fail_count else ""
     return (
@@ -66,14 +60,7 @@ def history_view(session: Session, w: Watch, offset: int):
         return f"📜 <b>{escape(w.name)}</b>: hali hech narsa yo'q.", None
     now = datetime.now(UTC)
     lines = [f"📜 <b>{escape(w.name)}</b> ({offset + 1}–{offset + len(rows)} / {total})"]
-    for r in rows:
-        line = (f"{VERDICT.get(r.verdict, '')} {link(short(r.title, 80), r.url)} "
-                f"{escape(fprice(r.price, r.currency))} · {_ago(r.first_seen, now)}")
-        if state := state_line(r.prev_state, r.state):
-            line += f"\n    {escape(short(state, 150))}"
-        if r.reason:
-            line += f"\n    💬 {escape(short(r.reason, 150))}"
-        lines.append(line)
+    lines += [item_line(r, f" · {_ago(r.first_seen, now)}") for r in rows]
     more = offset + _PAGE < total
     return "\n".join(lines), watch_history_keyboard(w.id, offset + _PAGE) if more else None
 

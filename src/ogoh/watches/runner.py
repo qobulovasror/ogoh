@@ -14,10 +14,11 @@ from aiogram.types import InputMediaPhoto, ReplyParameters
 from sqlalchemy import delete, func, or_, select, update
 from sqlalchemy.orm import Session
 
-from ogoh.bot.keyboards import key_digest, watch_item_keyboard
+from ogoh.bot.keyboards import key_digest, watch_item_keyboard, watch_keyboard
 from ogoh.config import get_settings
-from ogoh.db.models import Watch, WatchItem
+from ogoh.db.models import User, Watch, WatchItem
 from ogoh.db.session import session_scope
+from ogoh.pipeline.match import _zone
 from ogoh.watches import ai
 from ogoh.watches.model import (
     SEARCH_KEYS,
@@ -37,6 +38,9 @@ log = logging.getLogger(__name__)
 _FAILS_BEFORE_ALERT = 3
 _SEND_BATCH = 20
 _SEND_GAP_SECONDS = 1.0
+# More matches than this in one send go out as lists, so a busy check doesn't bury the chat.
+_GROUP_OVER = 3
+_GROUP_CHUNK = 8
 NOTIFY = ("yes", "maybe")
 
 
@@ -286,11 +290,12 @@ async def judge_pending(watch_id: int) -> None:
             if ai.calls_today(session) >= get_settings().watch_ai_daily_limit:
                 log.warning("watch %s: daily AI limit reached, %d+ waiting", watch.name, len(rows))
                 return
+            prompt = ai.with_votes(session, watch_id, cfg["prompt"])
 
         llm, verdicts, error = None, {}, ""
         try:
             llm = ai.chain(cfg.get("models"))
-            verdicts = await asyncio.to_thread(ai.judge, llm, cfg["prompt"], rows)
+            verdicts = await asyncio.to_thread(ai.judge, llm, prompt, rows)
         except Exception as exc:
             error = f"{type(exc).__name__}: {exc}"[:200]
             log.warning("watch %d: AI failed (%s)", watch_id, error)
@@ -317,6 +322,35 @@ async def judge_pending(watch_id: int) -> None:
 # --- Telegram ------------------------------------------------------------------
 
 
+def is_quiet(now: datetime | None = None) -> bool:
+    """Inside WATCH_QUIET_HOURS, in the admin's time zone: messages then go out without sound."""
+    settings = get_settings()
+    if not settings.watch_quiet_hours:
+        return False
+    start, end = map(int, settings.watch_quiet_hours.split("-"))
+    with session_scope() as session:
+        tz = session.scalar(select(User.timezone).where(User.telegram_id == settings.admin_telegram_id))
+    hour = (now or datetime.now(UTC)).astimezone(_zone(tz or "Asia/Tashkent")).hour
+    return start <= hour < end if start <= end else (hour >= start or hour < end)
+
+
+def link(title: str, url: str | None) -> str:
+    if (url or "").startswith(("http://", "https://")):
+        return f'<a href="{escape(url)}">{escape(title)}</a>'
+    return escape(title)
+
+
+def item_line(r: WatchItem, tail: str = "") -> str:
+    """One element in a list (a grouped message, /history): verdict, linked title, price, state, reason."""
+    line = (f"{VERDICT.get(r.verdict, '')} {link(short(r.title, 80), r.url)} "
+            f"{escape(fprice(r.price, r.currency))}{tail}")
+    if state := state_line(r.prev_state, r.state):
+        line += f"\n    {escape(short(state, 150))}"
+    if r.reason:
+        line += f"\n    💬 {escape(short(r.reason, 150))}"
+    return line
+
+
 def item_text(watch: Watch, r: WatchItem) -> str:
     icon = escape(watch.config.get("icon", "🔔"))
     price = fprice(r.price, r.currency)
@@ -335,12 +369,13 @@ def item_text(watch: Watch, r: WatchItem) -> str:
     return "\n".join(lines)
 
 
-async def send_item(bot: Bot, chat_id: int, watch: Watch, r: WatchItem) -> None:
+async def send_item(bot: Bot, chat_id: int, watch: Watch, r: WatchItem, quiet: bool = False) -> None:
     msg = await bot.send_message(
         chat_id,
         item_text(watch, r),
         reply_markup=watch_item_keyboard(watch.id, r.key),
         link_preview_options={"is_disabled": True},
+        disable_notification=quiet,
     )
     images = (r.images or [])[:10]
     if not images:
@@ -373,26 +408,37 @@ async def send_pending(bot: Bot | None, watch_id: int) -> int:
             .order_by(WatchItem.first_seen, WatchItem.key)
             .limit(_SEND_BATCH)
         ))
-    if watch is None:
+    if watch is None or not rows:
         return 0
 
+    quiet, grouped = is_quiet(), len(rows) > _GROUP_OVER
+    batches = ([rows[i:i + _GROUP_CHUNK] for i in range(0, len(rows), _GROUP_CHUNK)] if grouped
+               else [[r] for r in rows])
     sent = 0
-    for r in rows:
+    for batch in batches:
         try:
-            await send_item(bot, admin, watch, r)
+            if grouped:
+                head = f"{escape(watch.config.get('icon', '🔔'))} <b>{escape(watch.name)}</b>: {len(batch)} ta"
+                await bot.send_message(
+                    admin, "\n".join([head, *map(item_line, batch)]),
+                    reply_markup=watch_keyboard(watch.id, True),
+                    link_preview_options={"is_disabled": True}, disable_notification=quiet,
+                )
+            else:
+                await send_item(bot, admin, watch, batch[0], quiet)
         except TelegramBadRequest as exc:
             # Rejected for good (the content, not the network): marked so it can't block the rest.
-            log.warning("watch %s: %s rejected by Telegram (%s)", watch.name, r.key, exc)
+            log.warning("watch %s: %s rejected by Telegram (%s)", watch.name, batch[0].key, exc)
         except Exception:
             log.exception("watch %s: send failed, retrying next check", watch.name)
             break
         with session_scope() as session:
             session.execute(
                 update(WatchItem)
-                .where(WatchItem.watch_id == watch_id, WatchItem.key == r.key)
+                .where(WatchItem.watch_id == watch_id, WatchItem.key.in_([r.key for r in batch]))
                 .values(notified_at=datetime.now(UTC))
             )
-        sent += 1
+        sent += len(batch)
         await asyncio.sleep(_SEND_GAP_SECONDS)
     return sent
 
@@ -402,7 +448,7 @@ async def alert(bot: Bot | None, text: str) -> bool:
     if bot is None or not admin:
         return False
     try:
-        await bot.send_message(admin, escape(text))
+        await bot.send_message(admin, escape(text), disable_notification=is_quiet())
         return True
     except Exception as exc:
         log.warning("watch alert not sent: %s", exc)
