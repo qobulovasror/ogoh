@@ -20,7 +20,7 @@ class Settings(BaseSettings):
     # answers 429 or goes down the pipeline keeps enriching instead of going
     # silent. Off unless a key is set; the model id is Groq's and operator-set.
     groq_api_key: str = ""
-    groq_model: str = "llama-3.3-70b-versatile"
+    groq_model: str = "openai/gpt-oss-120b"
 
     # Watch AI (WATCH_PLAN.md §8): more OpenAI-compatible providers for `ai.models`.
     openrouter_api_key: str = ""

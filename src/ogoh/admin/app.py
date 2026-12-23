@@ -572,7 +572,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "<form method='get' action='/watches/test' class='row'>"
             + _select("watch", [(0, "— watch —")] + list(names.items()), watch)
             + f"<input name='models' value='{escape(' '.join(chosen))}' size='60' "
-            "placeholder='gemini/gemini-3.1-flash-lite groq/llama-3.3-70b-versatile'>"
+            "placeholder='gemini/gemini-3.1-flash-lite groq/openai/gpt-oss-120b'>"
             "<button>Solishtir</button></form>"
             "<p class='muted'>Oxirgi 10 ta element har bir model bilan alohida baholanadi (zanjirsiz).</p>"
         )
