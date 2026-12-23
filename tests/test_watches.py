@@ -17,7 +17,7 @@ from ogoh.admin.app import create_app
 from ogoh.bot import handlers, watch_handlers
 from ogoh.bot.keyboards import key_digest
 from ogoh.config import Settings
-from ogoh.db.models import Watch, WatchAIUsage, WatchItem
+from ogoh.db.models import User, Watch, WatchAIUsage, WatchItem
 from ogoh.llm.base import WatchInput, WatchVerdict
 from ogoh.llm.groq import GroqProvider
 from ogoh.watches import ai, model, runner, sources
@@ -160,12 +160,13 @@ def test_names_are_unique(session):
 
 class FakeBot:
     def __init__(self, fail=False):
-        self.sent, self.photos, self.fail = [], [], fail
+        self.sent, self.photos, self.fail, self.opts = [], [], fail, []
 
     async def send_message(self, chat_id, text, **kwargs):
         if self.fail:
             raise RuntimeError("telegram down")
         self.sent.append((chat_id, text))
+        self.opts.append(kwargs)
         return SimpleNamespace(message_id=len(self.sent))
 
     async def send_photo(self, chat_id, photo, **kwargs):
@@ -449,7 +450,7 @@ class FakeLLM:
         self.model, self.fail, self.skip, self.calls = name, fail, set(skip), 0
 
     def judge_watch(self, prompt, items):
-        self.calls += 1
+        self.calls, self.prompt = self.calls + 1, prompt
         if self.fail:
             raise RuntimeError("429")
         return [WatchVerdict(it.index, "yes" if "M1" in it.title else "no", f"{self.model} dedi")
@@ -757,3 +758,70 @@ def test_panel_shows_a_sample_per_source(panel):
     page = panel.get("/watches/new").text
     for sample in ("RSS", "Telegram kanal", "JSON API", "Sahifa: yangi havolalar", "Sahifa: o&#x27;zgarish"):
         assert f"Namuna: {sample}" in page
+
+
+# --- W5: quiet hours, grouped sends, votes as examples ------------------------------
+
+
+def test_quiet_hours_in_the_admins_zone(session, monkeypatch):
+    monkeypatch.setattr(runner, "get_settings", lambda: Settings(admin_telegram_id=ADMIN, watch_quiet_hours="23-8"))
+
+    def at(h, m=0):
+        return datetime(2026, 12, 23, h, m, tzinfo=UTC)
+
+    # No user row: Tashkent, UTC+5.
+    assert runner.is_quiet(at(20)) and runner.is_quiet(at(18)) and runner.is_quiet(at(2, 59))
+    assert not runner.is_quiet(at(17, 59)) and not runner.is_quiet(at(3))
+    session.add(User(telegram_id=ADMIN, timezone="UTC", created_at=at(0)))
+    session.commit()
+    assert runner.is_quiet(at(23)) and not runner.is_quiet(at(20))
+
+    monkeypatch.setattr(runner, "get_settings", lambda: Settings(admin_telegram_id=ADMIN, watch_quiet_hours=""))
+    assert not runner.is_quiet(at(23))
+    with pytest.raises(ValueError):
+        Settings(_env_file=None, watch_quiet_hours="25-8")
+
+
+async def test_many_matches_go_out_as_lists(session, job, monkeypatch):
+    monkeypatch.setattr(runner, "is_quiet", lambda now=None: True)
+    watch = _watch(session)
+    session.execute(update(Watch).values(baseline_done=True))
+    session.commit()
+    job["items"] = [RawWatchItem(str(i), f"<T{i}>", url=f"https://x.test/{i}", images=["https://i.test/1"])
+                    for i in range(10)]
+
+    bot = FakeBot()
+    await runner.run_watch(bot, watch.id)
+    assert len(bot.sent) == 2 and bot.photos == []  # 8 + 2, lists carry no images
+    assert "<b>w</b>: 8 ta" in bot.sent[0][1] and '<a href="https://x.test/0">&lt;T0&gt;</a>' in bot.sent[0][1]
+    assert all(o["disable_notification"] for o in bot.opts)
+    assert all(r.notified_at for r in _items(session, watch.id).values())
+
+    # Three or fewer: one message each, with images and 👍/👎.
+    job["items"] += [RawWatchItem("a", "A", images=["https://i.test/a"])]
+    session.execute(update(Watch).values(next_run_at=None))
+    session.commit()
+    await runner.run_watch(bot, watch.id)
+    assert len(bot.sent) == 3 and bot.photos == ["https://i.test/a"]
+
+
+async def test_votes_become_examples_for_the_ai(session, job, llms):
+    watch = _watch(session, ai=AI)
+    session.execute(update(Watch).values(baseline_done=True))
+    session.commit()
+    assert ai.with_votes(session, watch.id, "faqat M1") == "faqat M1"
+    session.add_all([
+        WatchItem(watch_id=watch.id, key="u", title="MacBook\nM1", price=500, currency="USD", verdict="yes",
+                  vote=1, first_seen=datetime.now(UTC), last_seen=datetime.now(UTC)),
+        WatchItem(watch_id=watch.id, key="d", title="M1 korobka", verdict="yes", vote=-1,
+                  first_seen=datetime.now(UTC), last_seen=datetime.now(UTC)),
+    ])
+    session.commit()
+    job["items"] = [RawWatchItem("1", "MacBook M1")]
+
+    await runner.run_watch(FakeBot(), watch.id)
+    prompt = llms["gemini/a"].prompt
+    assert prompt.startswith("faqat M1") and "👍 match: MacBook M1 $500" in prompt
+    assert "👎 not a match: M1 korobka" in prompt
+    # The cache key stays the admin's prompt, so a new vote doesn't reopen old verdicts.
+    assert _items(session, watch.id)["1"].prompt_hash == ai.prompt_hash("faqat M1")

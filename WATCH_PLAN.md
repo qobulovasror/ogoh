@@ -4,7 +4,8 @@
 > (2026-11-29 qarori). **W2 kodi yozildi** (branch `w2-watch-ai`): 260 test o'tdi, `alembic check` toza. Haqiqiy
 > modellar bilan sinalmagan. 2026-11-29. **W3 kodi yozildi** (branch `w3-watch-sources`, 2026-12-22): `telegram`,
 > `http_json`, `web`, `change` rejimi; 270 test o'tdi. Tafsilot va qilinmaganlari §12 W3 da.
-> **W5 boshlandi** (branch `w5-watch-new`, 2026-12-23): botda `/new` — AI qoralama, sinov, ✅/❌. §12 W5 da.
+> **W5:** `/new` (AI qoralama, sinov, ✅/❌) PR #7 da; jim soatlar, birlashtirish, 👍/👎 dan few-shot branch
+> `w5-watch-extras` da (2026-12-23, 292 test o'tdi). `ai.images` keyinga qoldirildi. §12 W5 da.
 > ✅ = amalda tekshirilgan, ❓ = hali tekshirilmagan, 🔎 = internetdan o'rganilgan.
 
 **Qaror (2026-11-23):** alohida loyiha bo'lgan Tracker (`~/Desktop/explore/new/tracker`) Ogoh ichiga
@@ -354,7 +355,16 @@ holati §14 da.
       `validate` dan o'tmasa xato bilan bir marta qaytariladi, `ai.models` olib tashlanadi, band nomga `-2`.
       Bir marta sinov yuklash (nechta element, qoidadan nechtasi o'tdi, 3 ta misol), ✅ saqlash va darhol
       tekshiruv, ❌ bekor. Qoralama xotirada (restart'da yo'qoladi). Chaqiruvlar `WATCH_AI_DAILY_LIMIT` ga kiradi.
-- [ ] `ai.images` (AI'ga rasm), 👎 lardan few-shot, jim soatlar, ko'p mos elementni bitta xabarga birlashtirish.
+- [x] Jim soatlar: `WATCH_QUIET_HOURS="23-8"`, adminning `User.timezone` bo'yicha (bo'lmasa Toshkent). Shu soatlarda
+      watch xabarlari va ⚠️/✅ ovozsiz keladi (`disable_notification`), hech narsa kechiktirilmaydi (2026-12-23 qarori).
+- [x] Birlashtirish: bir yuborishda 3 tadan ko'p mos element bo'lsa, ular 8 tadan ro'yxat xabarida keladi (sarlavha
+      havola bilan, narx, holat, sabab; tugmalar ⏸ 🔍 📜). Rasm va 👍/👎 bo'lmaydi, baholash panel tarixida. 1–3 ta
+      bo'lsa avvalgidek alohida xabar (2026-12-23 qarori).
+- [x] 👍/👎 dan few-shot: watch'ning oxirgi baholangan elementlari (👍 va 👎 dan 5 tagacha) AI promptiga misol bo'lib
+      qo'shiladi. Kesh kaliti asl prompt, ya'ni yangi baho eski hukmlarni qayta ochmaydi. Solishtirish (`/wtest`)
+      asl promptni ishlatadi: namunadagi baholangan element javobni oshkor qilib qo'ymasin.
+- [ ] `ai.images` (AI'ga rasm) keyinga qoldirildi (2026-12-23): rasmni faqat Gemini o'qiydi, standart Groq modeli
+      `gpt-oss-120b` rasmsiz, token sarfi oshadi.
 - **Qilinmadi:** qoralamani bot ichida suhbat bilan tahrirlash (hozir: `/new` ni aniqroq yozish yoki panel).
 
 ---
@@ -384,8 +394,9 @@ holati §14 da.
 | 4 | `/stop` rejimni `off` qiladi, lekin "/start bilan o'sha yerdan davom etasan" deydi. `/start` dan keyin obunachi faol, lekin hech narsa olmaydi | ✅ kod va test bo'yicha | `/stop` faqat `is_active=False` qiladi |
 | 5 | Panelning `/agent` sahifasida "transcript saqlanmaydi" degan eskirgan yozuv bor, aslida saqlanadi | ✅ | matn tuzatildi |
 
-Qolgan, tuzatilmagan: paneldagi "Pipeline'ni hozir ishga tushir" botdagi pipeline bilan bir vaqtda ishlashi
-mumkin (bir xil yangi item'lar ikki marta yoziladi va biri `UNIQUE` xatosi bilan tushadi). Kam uchraydi.
+Keyin tuzatilgan: paneldagi "Pipeline'ni hozir ishga tushir" botdagi pipeline bilan bir vaqtda ishlashi mumkin edi
+(bir xil item'lar ikki marta yozilib, biri `UNIQUE` xatosi bilan tushardi). `44da1bc` (PR #6): bazaning yonidagi
+fayl qulfi bot, panel va CLI'dan pipeline'ni bir vaqtda ishga tushirmaydi.
 
 ---
 

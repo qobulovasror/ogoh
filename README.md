@@ -205,6 +205,11 @@ ai.models = ["gemini/gemini-3.1-flash-lite", "groq/openai/gpt-oss-120b"]  # zanj
   ❌ faqat tarixda. Zanjirdagi model xato qilsa, keyingisi. AI 3 marta javob bermasa, element ❓ bilan
   AI'siz yuboriladi. Kunlik chaqiruv limiti `WATCH_AI_DAILY_LIMIT` (Gemini kvotasi yangiliklar bilan umumiy).
 - Model prefikslari: `gemini/`, `groq/`, `openrouter/`, `deepseek/`, `mistral/` (kalitlar `.env` da).
+- 👍/👎 baholari AI'ga misol bo'lib beriladi (watch'dagi oxirgi 5 ta 👍 va 5 ta 👎).
+- Bir yuborishda 3 tadan ko'p mos element bo'lsa, ular 8 tadan ro'yxat xabarida keladi (rasmsiz, 👍/👎 panel
+  tarixida).
+- **Jim soatlar:** `WATCH_QUIET_HOURS=23-8` — shu soatlarda (adminning botdagi vaqt mintaqasi bo'yicha) watch
+  xabarlari ovozsiz keladi, hech narsa kechiktirilmaydi.
 
 ```bash
 uv run ogoh-watch import watches.toml   # [[watch]] jadvallari, nomi bo'yicha qo'shadi/yangilaydi
