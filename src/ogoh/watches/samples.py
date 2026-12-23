@@ -12,7 +12,7 @@ every = "20m"
 # ai.prompt = '''
 # M1 yoki M2, 16 GB, ekrani butun. Ta'mirlangan bo'lsa, mos emas.
 # '''
-# ai.models = ["gemini/gemini-3.1-flash-lite", "groq/llama-3.3-70b-versatile"]
+# ai.models = ["gemini/gemini-3.1-flash-lite", "groq/openai/gpt-oss-120b"]
 """
 
 EXAMPLES = {

@@ -185,7 +185,7 @@ currency = "USD"
 ai.prompt = '''
 M1 yoki M2, 16 GB. Ta'mirlangan bo'lsa, mos emas.
 '''
-ai.models = ["gemini/gemini-3.1-flash-lite", "groq/llama-3.3-70b-versatile"]  # zanjir; berilmasa Gemini → Groq
+ai.models = ["gemini/gemini-3.1-flash-lite", "groq/openai/gpt-oss-120b"]  # zanjir; berilmasa Gemini → Groq
 ```
 
 - Birinchi tekshiruv **baseline**: mavjudlari saqlanadi, xabar yuborilmaydi.
@@ -210,7 +210,7 @@ ai.models = ["gemini/gemini-3.1-flash-lite", "groq/llama-3.3-70b-versatile"]  # 
 uv run ogoh-watch import watches.toml   # [[watch]] jadvallari, nomi bo'yicha qo'shadi/yangilaydi
 uv run ogoh-watch export                # hammasi TOML'da
 uv run ogoh-watch run macbook           # bir marta yuklab, qoidalar natijasini chiqaradi (yozmaydi)
-uv run ogoh-watch test macbook gemini/gemini-3.1-flash-lite groq/llama-3.3-70b-versatile  # modellarni solishtirish
+uv run ogoh-watch test macbook gemini/gemini-3.1-flash-lite groq/openai/gpt-oss-120b  # modellarni solishtirish
 ```
 
 ## Manbalar

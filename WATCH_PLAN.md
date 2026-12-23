@@ -88,7 +88,7 @@ exclude_any = ["posutochno", "посуточно"]
 ai.prompt = """
 Uzoq muddatli ijara. Haqiqiy narxni tavsifdan ham top. $400 dan qimmat bo'lsa, mos emas.
 """
-ai.models = ["gemini/gemini-3.1-flash-lite", "groq/llama-3.3-70b-versatile"]
+ai.models = ["gemini/gemini-3.1-flash-lite", "groq/openai/gpt-oss-120b"]
 ```
 
 **Qaror mantiqi** (Tracker §5, o'zgarmaydi):
