@@ -123,3 +123,7 @@ uv run pytest
 ## Documentation
 
 The design notes are in Uzbek: [architecture and decisions](PLAN.md), [search agent](AGENT_PLAN.md), [watches](WATCH_PLAN.md). The [Uzbek README](README.uz.md) covers every bot command and watch option.
+
+## License
+
+[MIT](LICENSE)

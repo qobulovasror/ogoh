@@ -303,3 +303,7 @@ Embedding va grounding ishlatilmaydi. Pul xarajati: faqat VPS (~€4/oy).
   ~46 MB/yil — bu miqyosda yetarli. Postgres yana bir yozuvchi paydo bo'lganda.
   Backup: `docker compose cp` bilan bitta fayl.
 - **`max_age_days=14`** — undan eski yangilik olinmaydi.
+
+## Litsenziya
+
+[MIT](LICENSE)
